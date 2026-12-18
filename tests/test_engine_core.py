@@ -240,3 +240,74 @@ def test_median_mad_mask_windowed_matches_per_point_loop():
     for hw, k in ((10.0, 2.0), (3.0, 3.0), (0.0, 2.0)):
         np.testing.assert_array_equal(median_mad_mask_windowed(t, v, hw, k), per_point(t, v, hw, k))
     assert median_mad_mask_windowed(np.empty(0), np.empty(0), 10.0, 2.0).size == 0
+
+
+def test_chunked_frame_embeddings_match_single_pass(monkeypatch):
+    from pcg.engine.models import frame_cnn
+    from pcg.engine.models.bundle import FRAME_MODEL_PATH
+
+    weights = dict(np.load(FRAME_MODEL_PATH))
+    spec = np.random.default_rng(2).standard_normal((9_000, weights["in_w"].shape[1])).astype(np.float32)
+    whole = frame_cnn._frame_embeddings_pass(spec, weights)
+    monkeypatch.setattr(frame_cnn, "_CHUNK_FRAMES", 1_000)  # chunks narrower than the receptive field
+    np.testing.assert_array_equal(frame_cnn.frame_embeddings(spec, weights), whole)
+
+
+def test_local_frame_period_matches_per_tick_autocorrelation():
+    from scipy.ndimage import median_filter
+    from scipy.signal import correlate
+
+    from pcg.engine.detectors.learned.features import local_frame_period
+
+    def per_tick(frame_probs, frame_rate=100):
+        ticks = np.arange(0, len(frame_probs), frame_rate)
+        lo, hi = round(0.25 * frame_rate), round(1.60 * frame_rate)
+        periods = []
+        for t in ticks:
+            x = frame_probs[max(0, t - 4 * frame_rate) : t + 4 * frame_rate, 1].astype(np.float64)
+            if np.ptp(x) == 0:
+                periods.append(0)
+                continue
+            x = x - x.mean()
+            ac = correlate(x, x, mode="full")[len(x) - 1 :]
+            if len(ac) <= lo or ac[0] == 0:
+                periods.append(0)
+                continue
+            peak = lo + int(ac[lo:hi].argmax())
+            periods.append(peak if ac[peak] > 0.15 * ac[0] else 0)
+        return ticks, median_filter(np.asarray(periods, dtype=np.float64), size=3, mode="nearest")
+
+    rng = np.random.default_rng(3)
+    t = np.arange(30_000) / 100.0
+    probs = np.zeros((t.size, 3), dtype=np.float32)
+    probs[:, 1] = (0.5 + 0.5 * np.cos(2 * np.pi * t * (1.1 + 0.3 * np.sin(t / 60)))) ** 8 + 0.1 * rng.random(t.size)
+    probs[5_000:6_500, 1] = 0.3  # flat stretch
+    probs[12_000:14_000, 1] = rng.random(2_000)  # no rhythm
+    for fp in (probs, probs[:350], probs[:1]):
+        want, got = per_tick(fp), local_frame_period(fp)
+        np.testing.assert_array_equal(got[0], want[0])
+        np.testing.assert_array_equal(got[1], want[1])
+
+
+def test_lombscargle_band_powers_match_full_frequency_grid():
+    from scipy.signal import lombscargle
+
+    from pcg.engine.metrics import _lombscargle_band_powers
+
+    rng = np.random.default_rng(4)
+    rr = 800.0 + 40.0 * np.sin(np.arange(300) * 0.7) + rng.normal(0.0, 15.0, 300)
+    ts = np.cumsum(rr) / 1000.0
+    got = _lombscargle_band_powers(ts, rr, include_vlf=True)
+
+    freqs = np.linspace(0.001, 0.5, 1000)
+    pgram = lombscargle(ts, rr, 2.0 * np.pi * freqs, normalize=True)
+
+    def band(lo, hi, closed=False):
+        m = (freqs >= lo) & ((freqs <= hi) if closed else (freqs < hi))
+        return float(np.trapezoid(pgram[m], freqs[m]))
+
+    vlf, lf, hf = band(0.003, 0.04), band(0.04, 0.15), band(0.15, 0.40, closed=True)
+    scale = float(np.var(rr)) / (vlf + lf + hf)
+    assert got["vlf_power"] == pytest.approx(vlf * scale, rel=1e-12)
+    assert got["lf_power"] == pytest.approx(lf * scale, rel=1e-12)
+    assert got["hf_power"] == pytest.approx(hf * scale, rel=1e-12)

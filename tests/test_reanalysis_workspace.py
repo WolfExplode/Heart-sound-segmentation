@@ -239,6 +239,7 @@ def test_new_recording_clears_previous_analysis_while_waiting(workspace, monkeyp
     ws.gate_badge.show()
     ws._issues_timer.start()
     monkeypatch.setattr(ws.library.fingerprints, "get", lambda _: "new")
+    monkeypatch.setattr(ws.library.fingerprints, "lookup", lambda _: "new")
     monkeypatch.setattr(ws, "rerun", lambda: None)
     monkeypatch.setattr(ws, "_load_audio", lambda: None)
     ws.open_recording(str(tmp_path / "new.wav"))
@@ -249,3 +250,92 @@ def test_new_recording_clears_previous_analysis_while_waiting(workspace, monkeyp
     assert not ws.summary_text.toPlainText()
     assert not ws.info_label.text()
     assert ws.gate_badge.isHidden()
+
+
+def _wait_until(predicate, timeout_ms=10000):
+    deadline = QtCore.QDeadlineTimer(timeout_ms)
+    while not predicate() and not deadline.hasExpired():
+        QtTest.QTest.qWait(10)
+    return predicate()
+
+
+def test_first_open_hashes_off_the_ui_thread_then_finishes_opening(workspace, monkeypatch, tmp_path):
+    import threading
+
+    ws = workspace
+    wav = tmp_path / "first.wav"
+    sf.write(wav, np.zeros(2000, dtype=np.int16), 2000, subtype="PCM_16")
+    release = threading.Event()
+    real_fingerprint = analysis.audio.fingerprint
+    hashed_on = []
+
+    def slow_fingerprint(path):
+        hashed_on.append(threading.current_thread() is threading.main_thread())
+        release.wait(5)
+        return real_fingerprint(path)
+
+    monkeypatch.setattr(analysis.audio, "fingerprint", slow_fingerprint)
+    reruns = []
+    monkeypatch.setattr(ws, "rerun", lambda: reruns.append(ws.fingerprint))
+    monkeypatch.setattr(ws, "_load_audio", lambda: None)
+
+    ws.open_recording(str(wav))  # returns while the hash is still blocked
+    assert ws.fingerprint == ""
+    assert "Identifying recording" in ws.status.text()
+    assert not reruns
+
+    release.set()
+    assert _wait_until(lambda: bool(ws.fingerprint))
+    assert hashed_on == [False]
+    assert ws.fingerprint == real_fingerprint(wav)
+    assert reruns == [ws.fingerprint]  # no saved Analysis: the open continued into a run
+    assert ws.status.text() == ""
+    assert ws.library.fingerprints.lookup(wav) == ws.fingerprint  # cached: next open is synchronous
+
+
+def test_superseded_first_open_is_ignored(workspace, monkeypatch, tmp_path):
+    import threading
+
+    ws = workspace
+    slow, fast = tmp_path / "slow.wav", tmp_path / "fast.wav"
+    for p, v in ((slow, 1), (fast, 2)):
+        sf.write(p, np.full(2000, v, dtype=np.int16), 2000, subtype="PCM_16")
+    fast_fp = ws.library.fingerprints.get(fast)  # cached: opens synchronously
+    release = threading.Event()
+    real_fingerprint = analysis.audio.fingerprint
+    monkeypatch.setattr(analysis.audio, "fingerprint", lambda p: (release.wait(5), real_fingerprint(p))[1])
+    monkeypatch.setattr(ws, "rerun", lambda: None)
+    monkeypatch.setattr(ws, "_load_audio", lambda: None)
+
+    ws.open_recording(str(slow))
+    ws.open_recording(str(fast))
+    assert ws.fingerprint == fast_fp
+    release.set()
+    assert _wait_until(lambda: ws.library.fingerprints.lookup(slow) is not None)
+    QtTest.QTest.qWait(50)
+    assert ws.fingerprint == fast_fp and ws.path == str(fast.resolve())
+
+
+def test_rerun_during_first_open_waits_for_the_saved_analysis_settings(workspace, monkeypatch, tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    ws = workspace
+    wav = tmp_path / "moved.wav"
+    sf.write(wav, np.zeros(2000, dtype=np.int16), 2000, subtype="PCM_16")
+    release = threading.Event()
+    real_fingerprint = analysis.audio.fingerprint
+    monkeypatch.setattr(analysis.audio, "fingerprint", lambda p: (release.wait(5), real_fingerprint(p))[1])
+    saved = SimpleNamespace(channel="left", run_settings={"analysis_start_sec": 2.0}, start_bpm_hint=88.0)
+    monkeypatch.setattr(ws.library, "latest", lambda fp: "saved.analysis.zip")
+    monkeypatch.setattr(ws, "_load_analysis", lambda path, keep_view: setattr(ws, "analysis", saved))
+    monkeypatch.setattr(ws, "_load_audio", lambda: None)
+    starts = []
+    monkeypatch.setattr(ws.worker, "start", lambda *args, **kwargs: starts.append(kwargs))
+
+    ws.open_recording(str(wav))
+    ws.rerun()  # e.g. launched with --analyze, before the recording is identified
+    assert starts == []
+    release.set()
+    assert _wait_until(lambda: bool(starts))
+    assert starts == [{"channel": "left", "start_sec": 2.0, "bpm_hint": 88.0}]

@@ -9,6 +9,7 @@ Coordinates four dedicated subsystems:
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -143,6 +144,7 @@ def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> Tuple[
 class Workspace(QtWidgets.QWidget):
     title_changed = QtCore.Signal(str)
     analyses_changed = QtCore.Signal()
+    _fingerprint_ready = QtCore.Signal(int, str, str)  # open token, fingerprint, error
 
     def __init__(self, settings: Settings, library: A.Library, parent=None):
         super().__init__(parent)
@@ -166,6 +168,11 @@ class Workspace(QtWidgets.QWidget):
         self.range_worker.progress.connect(self._on_worker_progress)
         self.range_worker.range_finished.connect(self._on_range_finished)
         self._range_target: PendingRangeEdit | None = None
+        self._open_token = 0
+        self._pending_analysis_path: Optional[str] = None
+        self._identifying = False  # first open: the fingerprint is still being computed
+        self._rerun_after_open = False
+        self._fingerprint_ready.connect(self._on_fingerprint_ready)
 
         self.media = RecordingMedia(self)
         self.media.audio_ready.connect(self._on_audio_ready)
@@ -564,23 +571,74 @@ class Workspace(QtWidgets.QWidget):
         self.path = str(Path(path).resolve())
         if self.video_btn.isChecked():
             self.video_window.set_recording(self.path)
-        self.fingerprint = self.library.fingerprints.get(self.path)
+        self._open_token += 1
+        token = self._open_token
+        self._identifying = False
+        self._rerun_after_open = False
+        self.fingerprint = ""
         self.analysis = None
-        self.recovery_editor.load_recording()
-        self.recording_panel.load_recording()
         self.renderer.clear_catalog()
         self.doc = None
-        self._update_annotation_status()
-        self._emit_title()
         self.selected = None
         self.region = None
         self.name_label.setText(Path(self.path).name)
+        try:
+            cached = self.library.fingerprints.lookup(self.path)
+        except OSError:
+            cached = None  # let the full read below report the problem
+        if cached is not None:
+            self._finish_open(cached, analysis_path)
+            return
+        # First open: hashing decodes the whole recording (seconds for hour-long files), so it
+        # runs off the UI thread and the rest of the open continues in _on_fingerprint_ready.
+        self._pending_analysis_path = analysis_path
+        self._identifying = True
+        self.recovery_editor.load_recording()  # blank the previous recording's markers and metadata
+        self.recording_panel.load_recording()
+        self._clear_plots()
+        self._emit_title()
+        self.status.setText("Identifying recording (first open)…")
+        rec = self.path
+
+        def work() -> None:
+            try:
+                result = (self.library.fingerprints.get(rec), "")
+            except Exception as exc:  # noqa: BLE001
+                result = ("", str(exc) or type(exc).__name__)
+            try:
+                self._fingerprint_ready.emit(token, *result)
+            except RuntimeError:
+                pass  # the workspace was closed while hashing
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_fingerprint_ready(self, token: int, fingerprint: str, error: str) -> None:
+        if token != self._open_token:
+            return  # another recording was opened meanwhile
+        self._identifying = False
+        self.status.setText("")
+        if error:
+            self._rerun_after_open = False
+            self.status.setText(f"Could not read recording: {error}")
+            QtWidgets.QMessageBox.critical(self, "Could not open recording", f"{Path(self.path).name}\n\n{error}")
+            return
+        self._finish_open(fingerprint, self._pending_analysis_path)
+
+    def _finish_open(self, fingerprint: str, analysis_path: Optional[str]) -> None:
+        self.fingerprint = fingerprint
+        self.recovery_editor.load_recording()
+        self.recording_panel.load_recording()
+        self._update_annotation_status()
+        self._emit_title()
         found = analysis_path or self.library.latest(self.fingerprint)
         if found:
             self._load_analysis(str(found), keep_view=False)
         else:
             self._clear_plots()
             self.rerun()
+        if self._rerun_after_open:
+            self._rerun_after_open = False
+            self.rerun()  # requested while identifying: now uses the saved Analysis's settings
         self._load_audio()
 
     def _load_analysis(self, analysis_path: str, keep_view: bool) -> None:
@@ -1195,6 +1253,9 @@ class Workspace(QtWidgets.QWidget):
     # ─────────────────────────────────────────────────────────────────────
     def rerun(self) -> None:
         if not self.path or self.worker.running or self.range_worker.running:
+            return
+        if self._identifying:
+            self._rerun_after_open = True  # the saved Analysis (channel, start, BPM hint) is not known yet
             return
         a = self.analysis
         rs = a.run_settings if a else {}

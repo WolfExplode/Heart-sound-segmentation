@@ -49,6 +49,10 @@ def test_single_file_launch_populates_run_and_uses_one_worker(app_setup, tmp_pat
     def exec_app(self):
         win = windows[0]
         run = win.run_screen
+        # A first open identifies the recording off the UI thread; the run starts once it has.
+        deadline = QtCore.QDeadlineTimer(10000)
+        while not win.workspace.fingerprint and not deadline.hasExpired():
+            app_setup.processEvents()
         assert win.tabs.currentWidget() is win.workspace
         assert [r.path for r in run.rows] == [str(path)]
         assert run.rows[0].status == "starting…"

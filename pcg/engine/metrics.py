@@ -28,8 +28,12 @@ _LOMB_ANGULAR: Optional[np.ndarray] = None
 def _lomb_grid() -> Tuple[np.ndarray, np.ndarray]:
     global _LOMB_FREQS, _LOMB_ANGULAR
     if _LOMB_FREQS is None:
-        _LOMB_FREQS = np.linspace(0.001, 0.5, 1000, dtype=np.float64)
-        _LOMB_ANGULAR = (2.0 * np.pi * _LOMB_FREQS).astype(np.float64)
+        freqs = np.linspace(0.001, 0.5, 1000, dtype=np.float64)
+        angular = (2.0 * np.pi * freqs).astype(np.float64)
+        # Only the VLF..HF span (0.003-0.40 Hz) is ever integrated. Each periodogram value
+        # depends only on its own frequency, so evaluating just these points is exact.
+        used = (freqs >= 0.003) & (freqs <= 0.40)
+        _LOMB_FREQS, _LOMB_ANGULAR = freqs[used], angular[used]
     return _LOMB_FREQS, _LOMB_ANGULAR
 
 

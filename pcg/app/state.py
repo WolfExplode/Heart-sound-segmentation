@@ -64,6 +64,8 @@ class Settings:
         return self.get_json("y_ranges", {}).get(fingerprint, {})
 
     def set_y_ranges(self, fingerprint: str, ranges: dict) -> None:
+        if not fingerprint:
+            return  # Recording not identified yet: nothing to key the ranges by
         every = self.get_json("y_ranges", {})
         if ranges:
             every[fingerprint] = ranges

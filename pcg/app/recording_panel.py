@@ -99,7 +99,10 @@ class RecordingPanel(QtWidgets.QScrollArea):
         self._loading = True
         self._load_error = ""
         try:
-            self.data = recording_metadata.load(self.ws.library.root, self.ws.fingerprint)
+            if self.ws.fingerprint:
+                self.data = recording_metadata.load(self.ws.library.root, self.ws.fingerprint)
+            else:  # Recording not identified yet (first open is still hashing it): show it blank
+                self.data = {"version": 1, "person": {}, "recoveries": {}}
         except (OSError, ValueError) as exc:
             self.data = {"version": 1, "person": {}, "recoveries": {}}
             self._load_error = f"Cannot read recording metadata: {exc}. Existing metadata will not be overwritten."

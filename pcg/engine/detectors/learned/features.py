@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import correlate
 
@@ -66,21 +67,41 @@ def local_frame_period(frame_probs: np.ndarray, frame_rate: int = 100) -> Tuple[
     ticks = np.arange(0, len(frame_probs), frame_rate)
     if len(ticks) == 0:
         return ticks, np.zeros(0, dtype=np.float64)
-    periods = []
     lo, hi = round(0.25 * frame_rate), round(1.60 * frame_rate)
-    for t in ticks:
-        x = frame_probs[max(0, t - 4 * frame_rate) : t + 4 * frame_rate, 1].astype(np.float64)
+    half = 4 * frame_rate
+    s1 = frame_probs[:, 1].astype(np.float64)
+    periods = np.zeros(len(ticks), dtype=np.float64)
+
+    # Ticks whose window lies fully inside the recording: all windows at once, and only the
+    # lags the search reads (0 and lo..hi-1) rather than the full autocorrelation.
+    full = (ticks >= half) & (ticks + half <= len(s1))
+    fi = np.flatnonzero(full)
+    if len(fi) and hi > lo:
+        win = sliding_window_view(s1, 2 * half)[ticks[fi] - half]
+        flat = np.ptp(win, axis=1) == 0
+        x = win - win.mean(axis=1, keepdims=True)
+        width = 2 * half
+        ac0 = np.einsum("ij,ij->i", x, x)
+        ac = np.empty((len(fi), hi - lo), dtype=np.float64)
+        for j, lag in enumerate(range(lo, hi)):
+            ac[:, j] = np.einsum("ij,ij->i", x[:, : width - lag], x[:, lag:])
+        peak = ac.argmax(axis=1)
+        good = ~flat & (ac0 != 0) & (ac[np.arange(len(fi)), peak] > 0.15 * ac0)
+        periods[fi] = np.where(good, lo + peak, 0)
+
+    # Edge ticks with a truncated window.
+    for i in np.flatnonzero(~full):
+        t = ticks[i]
+        x = s1[max(0, t - half) : t + half]
         if np.ptp(x) == 0:
-            periods.append(0)
             continue
         x = x - x.mean()
         ac = correlate(x, x, mode="full")[len(x) - 1 :]
         if len(ac) <= lo or ac[0] == 0:
-            periods.append(0)
             continue
         peak = lo + int(ac[lo:hi].argmax())
-        periods.append(peak if ac[peak] > 0.15 * ac[0] else 0)
-    return ticks, median_filter(np.asarray(periods, dtype=np.float64), size=3, mode="nearest")
+        periods[i] = peak if ac[peak] > 0.15 * ac[0] else 0
+    return ticks, median_filter(periods, size=3, mode="nearest")
 
 
 def directional_rhythm_evidence(

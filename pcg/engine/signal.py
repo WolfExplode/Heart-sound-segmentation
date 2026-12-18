@@ -14,7 +14,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
-from scipy.fft import next_fast_len
+from scipy.fft import ifft, next_fast_len, rfft
 from scipy.ndimage import rank_filter
 from scipy.signal import (
     butter,
@@ -47,7 +47,17 @@ def _hilbert_envelope(x: np.ndarray) -> np.ndarray:
     n = len(x)
     if n == 0:
         return np.empty(0, dtype=np.float64)
-    return np.abs(hilbert(x, N=next_fast_len(n))[:n]).astype(np.float64)
+    x = np.asarray(x)
+    if np.iscomplexobj(x):
+        return np.abs(hilbert(x, N=next_fast_len(n))[:n]).astype(np.float64)
+    # Same analytic signal as scipy.signal.hilbert, but the forward transform of the real
+    # input is a real FFT (about half the work of the complex one hilbert runs).
+    big = next_fast_len(n)
+    half = rfft(x, big)
+    half[1 : (big + 1) // 2] *= 2.0
+    spec = np.zeros(big, dtype=half.dtype)
+    spec[: len(half)] = half
+    return np.abs(ifft(spec)[:n]).astype(np.float64)
 
 
 def _resample(samples: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
@@ -86,10 +96,19 @@ def _centered_moving_average(x: np.ndarray, window: int) -> np.ndarray:
     c = np.empty(n + 1, dtype=np.float64)
     c[0] = 0.0
     np.cumsum(x, out=c[1:])
-    idx = np.arange(n)
-    lo = np.maximum(0, idx - window // 2)
-    hi = np.minimum(n, idx + (window - 1) // 2 + 1)
-    return (c[hi] - c[lo]) / (hi - lo)
+    left, right = window // 2, (window - 1) // 2 + 1
+    a, b = min(left, n), max(min(left, n), n - right + 1)
+    out = np.empty(n, dtype=np.float64)
+    # Interior: full window, so plain slices instead of index gathers (same arithmetic).
+    if b > a:
+        out[a:b] = (c[a + right : b + right] - c[0 : b - a]) / float(window)
+    # Edges, where the window is clipped to the recording.
+    for part in (np.arange(0, a), np.arange(b, n)):
+        if len(part):
+            lo = np.maximum(0, part - left)
+            hi = np.minimum(n, part + right)
+            out[part] = (c[hi] - c[lo]) / (hi - lo)
+    return out
 
 
 def apply_bandpass_only(audio: np.ndarray, sample_rate: int, cfg: SignalConfig = SignalConfig()) -> np.ndarray:

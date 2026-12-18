@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import numpy as np
-
 from .config import TimelineConfig
 
 
@@ -34,7 +32,8 @@ def cardiac_intervals(bpm: float, cfg: TimelineConfig = TimelineConfig()) -> Car
 
     s1_s2_min = max(rr * cfg.min_s1_s2_interval_rr_fraction, cfg.min_s1_s2_interval_sec)
     expected_et_ms = cfg.weissler_ref_et_ms - cfg.weissler_slope_ms_per_bpm * (rate - cfg.weissler_ref_bpm)
-    s1_s2_nominal = float(np.clip(expected_et_ms / 1000.0, cfg.min_s1_s2_interval_sec, cfg.s1_s2_interval_cap_sec))
+    # Same as np.clip (NaN included) without NumPy's per-call overhead: this runs per span.
+    s1_s2_nominal = float(min(max(expected_et_ms / 1000.0, cfg.min_s1_s2_interval_sec), cfg.s1_s2_interval_cap_sec))
     s1_s2_max = min(cfg.s1_s2_interval_cap_sec, max(s1_s2_nominal, s1_s2_min))
 
     s2_s1_nominal = max(0.0, rr - s1_s2_nominal)

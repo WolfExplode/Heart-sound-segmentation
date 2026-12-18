@@ -6,6 +6,8 @@ and candidate-level feature pooling lives in ``pcg.engine.detectors.learned.feat
 """
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional
 
 import numpy as np
@@ -26,9 +28,44 @@ def _conv1d_same(x: np.ndarray, weight: np.ndarray, bias: np.ndarray, dilation: 
     return out
 
 
+_CHUNK_FRAMES = 32768
+_MAX_THREADS = 4
+
+
+def _receptive_radius(weights: Dict[str, np.ndarray]) -> int:
+    """Frames on each side that can influence one output frame (all convs are odd-width)."""
+    r = (weights["in_w"].shape[2] - 1) // 2
+    for i, dilation in enumerate(weights["dilations"]):
+        r += int(dilation) * (weights[f"b{i}_w"].shape[2] - 1) // 2 + (weights[f"b{i}_p"].shape[2] - 1) // 2
+    return r
+
+
 def frame_embeddings(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
-    """Hidden activations before the final 1x1 class projection."""
+    """Hidden activations before the final 1x1 class projection.
+
+    Long inputs are split into chunks padded by the receptive radius, so every kept frame
+    sees exactly the context (and zero padding at the true edges) it would in one pass. The
+    chunks run on a few threads: NumPy releases the GIL inside matmul and ufuncs.
+    """
     validate_frame_weights(weights)
+    n = len(spectrogram)
+    if n <= 2 * _CHUNK_FRAMES:
+        return _frame_embeddings_pass(spectrogram, weights)
+    radius = _receptive_radius(weights)
+    out = np.empty((n, weights["in_w"].shape[0]), dtype=np.float32)
+
+    def run(start: int) -> None:
+        end = min(n, start + _CHUNK_FRAMES)
+        lo, hi = max(0, start - radius), min(n, end + radius)
+        out[start:end] = _frame_embeddings_pass(spectrogram[lo:hi], weights)[start - lo : end - lo]
+
+    starts = range(0, n, _CHUNK_FRAMES)
+    with ThreadPoolExecutor(max_workers=max(1, min(_MAX_THREADS, os.cpu_count() or 1))) as pool:
+        list(pool.map(run, starts))
+    return out
+
+
+def _frame_embeddings_pass(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
     x = np.maximum(0.0, _conv1d_same(spectrogram, weights["in_w"], weights["in_b"], 1))
     for i, dilation in enumerate(weights["dilations"]):
         y = np.maximum(0.0, _conv1d_same(x, weights[f"b{i}_w"], weights[f"b{i}_b"], int(dilation)))
