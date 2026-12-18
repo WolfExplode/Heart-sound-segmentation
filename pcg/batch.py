@@ -47,6 +47,8 @@ class JobResult:
     gate_failed: List[bool] = field(default_factory=list)
     gate_reasons: List[List[str]] = field(default_factory=list)
     error: str = ""
+    # Set when the worker hashed the Recording itself: (fingerprint, file size, file mtime_ns).
+    computed_fingerprint: Optional[Tuple[str, int, int]] = None
 
 
 _TAG_TAIL_RE = re.compile(
@@ -160,9 +162,29 @@ def analyze(
         return JobResult(job.path, False, error=f"{type(e).__name__}: {e}")
 
 
-def _analyze_in_worker(job_dict: Dict, settings_dict: Dict, library_root: str, fingerprint: str) -> JobResult:
+def _analyze_in_worker(
+    job_dict: Dict, settings_dict: Dict, library_root: str, fingerprint: Optional[str],
+) -> JobResult:
     logging.basicConfig(level=logging.WARNING)
-    return analyze(Job(**job_dict), RunSettings(**settings_dict), library_root, fingerprint)
+    computed = None
+    if fingerprint is None:
+        # Hash here rather than in the parent so uncached Recordings are fingerprinted in parallel.
+        try:
+            st = os.stat(job_dict["path"])
+            fingerprint = audio.fingerprint(job_dict["path"])
+        except Exception as e:
+            return JobResult(job_dict["path"], False, error=f"cannot read audio: {e}")
+        computed = (fingerprint, st.st_size, st.st_mtime_ns)
+    res = analyze(Job(**job_dict), RunSettings(**settings_dict), library_root, fingerprint)
+    res.computed_fingerprint = computed
+    return res
+
+
+def _file_size(job: Job) -> int:
+    try:
+        return os.path.getsize(job.path)
+    except OSError:
+        return 0
 
 
 def run(
@@ -173,21 +195,33 @@ def run(
     on_done: Optional[Callable[[JobResult], None]] = None,
 ) -> List[JobResult]:
     results: List[JobResult] = []
-    prints: Dict[str, str] = {}
+    prints: Dict[str, Optional[str]] = {}
+    n = settings.effective_jobs
+    parallel = n > 1 and len(jobs) > 1
     for job in jobs:
         try:
-            prints[job.path] = library.fingerprints.get(job.path)
+            # In parallel runs only cache hits are resolved here; workers hash the rest concurrently.
+            prints[job.path] = library.fingerprints.lookup(job.path) if parallel else library.fingerprints.get(job.path)
         except Exception as e:
             r = JobResult(job.path, False, error=f"cannot read audio: {e}")
             results.append(r)
             if on_done:
                 on_done(r)
     todo = [j for j in jobs if j.path in prints]
-    n = settings.effective_jobs
-    if n <= 1 or len(todo) <= 1:
+    if not parallel or len(todo) <= 1:
         for job in todo:
+            fp = prints[job.path]
+            if fp is None:
+                try:
+                    fp = library.fingerprints.get(job.path)
+                except Exception as e:
+                    r = JobResult(job.path, False, error=f"cannot read audio: {e}")
+                    results.append(r)
+                    if on_done:
+                        on_done(r)
+                    continue
             r = analyze(
-                job, settings, str(library.root), prints[job.path],
+                job, settings, str(library.root), fp,
                 progress=(lambda m, p=job.path: on_progress(p, m)) if on_progress else None,
             )
             results.append(r)
@@ -195,6 +229,8 @@ def run(
                 on_done(r)
         return results
 
+    # Longest Recordings first, so one long file is not left running alone at the end of the run.
+    todo.sort(key=_file_size, reverse=True)
     with ProcessPoolExecutor(max_workers=n) as pool:
         futures = {
             pool.submit(_analyze_in_worker, asdict(job), asdict(settings), str(library.root), prints[job.path]): job
@@ -206,6 +242,8 @@ def run(
             except Exception as e:
                 log.exception("worker failed: %s", futures[fut].path)
                 r = JobResult(futures[fut].path, False, error=f"{type(e).__name__}: {e}")
+            if r.computed_fingerprint is not None:
+                library.fingerprints.record(r.path, *r.computed_fingerprint)
             results.append(r)
             if on_done:
                 on_done(r)

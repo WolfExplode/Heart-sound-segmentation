@@ -339,52 +339,56 @@ def save(analysis: Analysis, path: os.PathLike | str) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    with zipfile.ZipFile(tmp, "w") as zf:
-        put = _ArrayWriter(zf)
-        p, s = analysis.peaks, analysis.states
-        manifest = {
-            "format": FORMAT_VERSION,
-            "fingerprint": analysis.fingerprint,
-            "channel": analysis.channel,
-            "recording_name": analysis.recording_name,
-            "created": analysis.created,
-            "params": analysis.params,
-            "run_settings": analysis.run_settings,
-            "start_bpm_hint": analysis.start_bpm_hint,
-            "code_fingerprint": analysis.code_fingerprint,
-            "algorithm_used": analysis.algorithm_used,
-            "algorithm_switch_reason": analysis.algorithm_switch_reason,
-            "sample_rate": analysis.sample_rate,
-            "duration_sec": analysis.duration_sec,
-            "time_offset_sec": analysis.time_offset_sec,
-            "summary": analysis.summary,
-            "peaks": {
-                "time": put(p.time, np.float64), "amp": put(p.amp, np.float64),
-                "final_s1": put(p.final_s1, np.bool_), "s1_score": put(p.s1_score, np.float32),
-                "s2_score": put(p.s2_score, np.float32), "noise_score": put(p.noise_score, np.float32),
-                "label": p.label, "state": p.state, "reasoning": p.reasoning,
-            },
-            "states": {
-                "start": put(s.start, np.float64), "end": put(s.end, np.float64),
-                "state": s.state, "source": s.source, "reasoning": s.reasoning,
-            },
-            "traces": [
-                {
-                    "name": t.name, "group": t.group, "lane": t.lane, "kind": t.kind, "unit": t.unit,
-                    "role": t.role, "estimate": t.estimate, "visible": t.visible, "t0": t.t0, "dt": t.dt, "text": t.text,
-                    "x": None if t.uniform else put(t.x, np.float64),
-                    "y": put(t.y, np.float32 if t.uniform else np.float64),
-                    "x_end": put(t.x_end, np.float64),
-                }
-                for t in analysis.traces
-            ],
-            "defects": [
-                {"kind": d.kind, "start": d.start, "end": d.end, "message": d.message} for d in analysis.defects
-            ],
-        }
-        zf.writestr("manifest.json", json.dumps(_jsonable(manifest), ensure_ascii=False),
-                    compress_type=zipfile.ZIP_DEFLATED)
-    os.replace(tmp, path)
+    try:
+        with zipfile.ZipFile(tmp, "w") as zf:
+            put = _ArrayWriter(zf)
+            p, s = analysis.peaks, analysis.states
+            manifest = {
+                "format": FORMAT_VERSION,
+                "fingerprint": analysis.fingerprint,
+                "channel": analysis.channel,
+                "recording_name": analysis.recording_name,
+                "created": analysis.created,
+                "params": analysis.params,
+                "run_settings": analysis.run_settings,
+                "start_bpm_hint": analysis.start_bpm_hint,
+                "code_fingerprint": analysis.code_fingerprint,
+                "algorithm_used": analysis.algorithm_used,
+                "algorithm_switch_reason": analysis.algorithm_switch_reason,
+                "sample_rate": analysis.sample_rate,
+                "duration_sec": analysis.duration_sec,
+                "time_offset_sec": analysis.time_offset_sec,
+                "summary": analysis.summary,
+                "peaks": {
+                    "time": put(p.time, np.float64), "amp": put(p.amp, np.float64),
+                    "final_s1": put(p.final_s1, np.bool_), "s1_score": put(p.s1_score, np.float32),
+                    "s2_score": put(p.s2_score, np.float32), "noise_score": put(p.noise_score, np.float32),
+                    "label": p.label, "state": p.state, "reasoning": p.reasoning,
+                },
+                "states": {
+                    "start": put(s.start, np.float64), "end": put(s.end, np.float64),
+                    "state": s.state, "source": s.source, "reasoning": s.reasoning,
+                },
+                "traces": [
+                    {
+                        "name": t.name, "group": t.group, "lane": t.lane, "kind": t.kind, "unit": t.unit,
+                        "role": t.role, "estimate": t.estimate, "visible": t.visible, "t0": t.t0, "dt": t.dt, "text": t.text,
+                        "x": None if t.uniform else put(t.x, np.float64),
+                        "y": put(t.y, np.float32 if t.uniform else np.float64),
+                        "x_end": put(t.x_end, np.float64),
+                    }
+                    for t in analysis.traces
+                ],
+                "defects": [
+                    {"kind": d.kind, "start": d.start, "end": d.end, "message": d.message} for d in analysis.defects
+                ],
+            }
+            zf.writestr("manifest.json", json.dumps(_jsonable(manifest), ensure_ascii=False),
+                        compress_type=zipfile.ZIP_DEFLATED)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def load(path: os.PathLike | str) -> Analysis:

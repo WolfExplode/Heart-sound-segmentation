@@ -126,6 +126,26 @@ def test_fingerprint_cache(tmp_path):
     assert recording.FingerprintCache(tmp_path / "fp.json").get(tmp_path / "a.wav") == fp
 
 
+def test_fingerprint_cache_concurrent_writers_leave_valid_file(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import json
+
+    for i in range(12):
+        _write(tmp_path / f"{i}.wav", np.full(100, i, dtype=np.int16), subtype="PCM_16")
+    cache = recording.FingerprintCache(tmp_path / "fp.json")
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(cache.get, [tmp_path / f"{i}.wav" for i in range(12)]))
+    assert len(json.loads((tmp_path / "fp.json").read_text(encoding="utf-8"))) == 12
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_failed_save_leaves_no_temp_file(tmp_path):
+    broken = _analysis(traces=[object()])  # not a Trace: save fails while writing the zip
+    with pytest.raises(AttributeError):
+        A.save(broken, tmp_path / "x.analysis.zip")
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_code_fingerprint_covers_engine_py_and_npz(tmp_path):
     engine_dir = tmp_path / "engine"
     (engine_dir / "models").mkdir(parents=True)

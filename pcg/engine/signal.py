@@ -9,10 +9,12 @@ from __future__ import annotations
 from fractions import Fraction
 import logging
 import math
+import warnings
 from typing import List, Optional, Tuple
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
+from scipy.fft import next_fast_len
 from scipy.ndimage import rank_filter
 from scipy.signal import (
     butter,
@@ -21,6 +23,7 @@ from scipy.signal import (
     firls,
     hilbert,
     iirnotch,
+    peak_prominences,
     resample_poly,
     sosfiltfilt,
     welch,
@@ -33,6 +36,18 @@ except ImportError:  # pragma: no cover
 
 from .config import SignalConfig
 from .types import AudioSignal, ConditionedSignal, NoiseSegment
+
+
+def _hilbert_envelope(x: np.ndarray) -> np.ndarray:
+    """Analytic-signal magnitude, zero-padded to an FFT-friendly length.
+
+    Decoded lengths often have a large prime factor (e.g. 2*3*5*29*15473), which sends the
+    exact-length FFT down a Bluestein path several times slower on hour-long recordings.
+    """
+    n = len(x)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    return np.abs(hilbert(x, N=next_fast_len(n))[:n]).astype(np.float64)
 
 
 def _resample(samples: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
@@ -192,6 +207,27 @@ def _rolling_quantile(y: np.ndarray, window: int, q: float, min_periods: int = 3
     return out
 
 
+def _prominent_peaks(x: np.ndarray, distance: int, min_prominence: float, window: int) -> np.ndarray:
+    """Exactly ``find_peaks(x, distance=distance, prominence=min_prominence)[0]``, in linear time.
+
+    SciPy measures each peak's prominence by scanning outward until it meets a higher sample,
+    which on hour-long envelopes can run through most of the recording for every deep trough.
+    A prominence measured inside a finite window can only be smaller than the true one, so any
+    peak that already reaches *min_prominence* there is kept; only the rest get the full scan.
+    """
+    peaks = find_peaks(x, distance=distance)[0]
+    if peaks.size == 0:
+        return peaks
+    with warnings.catch_warnings():
+        # A window edge can cut a plateau to zero prominence; those peaks get the full scan below.
+        warnings.filterwarnings("ignore", message="some peaks have a prominence of 0")
+        keep = peak_prominences(x, peaks, wlen=window)[0] >= min_prominence
+        unsure = np.flatnonzero(~keep)
+        if unsure.size:
+            keep[unsure] = peak_prominences(x, peaks[unsure])[0] >= min_prominence
+    return peaks[keep]
+
+
 def compute_dynamic_noise_floor(
     envelope: np.ndarray, sample_rate: int, cfg: SignalConfig = SignalConfig(),
 ) -> Tuple[np.ndarray, np.ndarray]:
@@ -202,7 +238,7 @@ def compute_dynamic_noise_floor(
         return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.intp)
     min_dist = max(1, int(cfg.min_trough_distance_sec * sample_rate))
     prom_thresh = float(np.quantile(env, cfg.trough_prominence_quantile))
-    troughs, _ = find_peaks(-env, distance=min_dist, prominence=prom_thresh)
+    troughs = _prominent_peaks(-env, min_dist, prom_thresh, window=int(20 * sample_rate) | 1)
     if len(troughs) < 5:
         fallback = float(np.quantile(env, cfg.noise_floor_quantile))
         return np.full(n, fallback, dtype=np.float64), np.asarray(troughs, dtype=np.intp)
@@ -340,7 +376,7 @@ def _compute_inverse_band_envelope(
     if hp.size == 0:
         return None
 
-    env_raw = np.abs(hilbert(hp)).astype(np.float64)
+    env_raw = _hilbert_envelope(hp)
     smooth_w = max(1, int(cfg.envelope_smooth_window_ms * work_sr / 1000.0))
     env_smooth = _centered_moving_average(env_raw, smooth_w)
 
@@ -398,7 +434,7 @@ def condition_signal(audio: AudioSignal, cfg: SignalConfig = SignalConfig()) -> 
                  btype="band", output="sos")
     filtered = sosfiltfilt(sos, notched)
 
-    env_raw = np.abs(hilbert(filtered)).astype(np.float64)
+    env_raw = _hilbert_envelope(filtered)
     smooth_w = max(1, int(cfg.envelope_smooth_window_ms * target_sr / 1000.0))
     bandpass_env = _centered_moving_average(env_raw, smooth_w)
 

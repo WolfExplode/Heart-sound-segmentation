@@ -121,16 +121,23 @@ def median_mad_mask_windowed(
     t = np.asarray(times_sec, dtype=np.float64)
     v = np.asarray(values, dtype=np.float64)
     hw = float(half_window_sec)
-    for i in range(n):
-        lo = int(np.searchsorted(t, t[i] - hw, side="left"))
-        hi = int(np.searchsorted(t, t[i] + hw, side="right"))
-        if hi <= lo:
-            continue
-        window = v[lo:hi]
-        med = float(np.median(window))
-        mad = float(np.median(np.abs(window - med)))
-        if mad > 1e-9:
-            keep[i] = abs(v[i] - med) <= mad_k * mad
+    if n == 0:
+        return keep
+    lo = np.searchsorted(t, t - hw, side="left")
+    hi = np.searchsorted(t, t + hw, side="right")
+    width = hi - lo
+    # Windows of equal width are stacked and reduced together: the same medians as one
+    # np.median call per point, without a Python-level loop over every beat.
+    for w in np.unique(width[width > 0]):
+        rows_all = np.flatnonzero(width == w)
+        step = max(1, 4_000_000 // int(w))
+        for s in range(0, len(rows_all), step):
+            rows = rows_all[s:s + step]
+            win = v[lo[rows, None] + np.arange(int(w))]
+            med = np.median(win, axis=1)
+            mad = np.median(np.abs(win - med[:, None]), axis=1)
+            test = mad > 1e-9
+            keep[rows[test]] = np.abs(v[rows[test]] - med[test]) <= mad_k * mad[test]
     return keep
 
 
@@ -153,6 +160,25 @@ def gaussian_kernel_smooth(
     y_out = np.empty(n_eval, dtype=np.float64)
     inv_sigma = 1.0 / sigma
     mean_y = float(np.mean(y_data))
+    if np.isfinite(t_data).all() and np.isfinite(t_evals).all():
+        # Points beyond 10 sigma weigh < exp(-50) ~ 2e-22 each, far below the 1e-12 empty-window test,
+        # so only nearby data is summed: linear in recording length instead of quadratic.
+        radius = 10.0 * sigma
+        d_order = np.argsort(t_data, kind="stable")
+        td, yd = t_data[d_order], y_data[d_order]
+        e_order = np.argsort(t_evals, kind="stable")
+        te = t_evals[e_order]
+        for start in range(0, n_eval, 1024):
+            seg = te[start:start + 1024]
+            lo = int(np.searchsorted(td, seg[0] - radius, side="left"))
+            hi = int(np.searchsorted(td, seg[-1] + radius, side="right"))
+            d = (td[None, lo:hi] - seg[:, None]) * inv_sigma
+            w = np.exp(-0.5 * (d * d))
+            ws = np.sum(w, axis=1)
+            num = w @ yd[lo:hi]
+            safe_ws = np.where(ws <= 1e-12, 1.0, ws)
+            y_out[e_order[start:start + 1024]] = np.where(ws <= 1e-12, mean_y, num / safe_ws)
+        return y_out
     chunk = max(1, min(n_eval, 524288 // max(1, len(t_data))))
     for start in range(0, n_eval, chunk):
         stop = min(n_eval, start + chunk)

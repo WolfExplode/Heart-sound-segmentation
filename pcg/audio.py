@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 from typing import Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
@@ -149,31 +150,56 @@ class FingerprintCache:
     def __init__(self, cache_file: Path):
         self.cache_file = Path(cache_file)
         self._entries: Dict[str, Dict] = {}
+        self._lock = threading.Lock()
         try:
-            self._entries = json.loads(self.cache_file.read_text(encoding="utf-8"))
+            loaded = json.loads(self.cache_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                self._entries = loaded
         except (OSError, ValueError):
             pass
 
     def get(self, path: os.PathLike | str) -> str:
         p = Path(path).resolve()
         st = p.stat()
-        key = os.path.normcase(str(p))
-        hit = self._entries.get(key)
-        if hit and hit.get("size") == st.st_size and hit.get("mtime_ns") == st.st_mtime_ns:
-            return hit["fingerprint"]
+        hit = self._lookup(p, st)
+        if hit is not None:
+            return hit
         fp = fingerprint(p)
-        self._entries[key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "fingerprint": fp}
-        self._save()
+        self.record(p, fp, st.st_size, st.st_mtime_ns)
         return fp
 
+    def lookup(self, path: os.PathLike | str) -> Optional[str]:
+        """Cached fingerprint if the file is unchanged since it was hashed; never decodes audio."""
+        p = Path(path).resolve()
+        return self._lookup(p, p.stat())
+
+    def _lookup(self, p: Path, st: os.stat_result) -> Optional[str]:
+        with self._lock:
+            hit = self._entries.get(os.path.normcase(str(p)))
+        if hit and hit.get("size") == st.st_size and hit.get("mtime_ns") == st.st_mtime_ns:
+            return hit["fingerprint"]
+        return None
+
+    def record(self, path: os.PathLike | str, fp: str, size: int, mtime_ns: int) -> None:
+        """Store a fingerprint computed elsewhere (e.g. a batch worker) for the file state it hashed."""
+        key = os.path.normcase(str(Path(path).resolve()))
+        with self._lock:
+            self._entries[key] = {"size": int(size), "mtime_ns": int(mtime_ns), "fingerprint": fp}
+            self._save()
+
     def _save(self) -> None:
+        # The workspace and its `pcg analyze` child process share this file: each writer
+        # needs its own temp name so one cannot replace or truncate the other's half-written file.
+        tmp = self.cache_file.with_name(f"{self.cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.cache_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._entries, indent=0), encoding="utf-8")
             os.replace(tmp, self.cache_file)
         except OSError:
-            pass
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def load(path: os.PathLike | str) -> Audio:

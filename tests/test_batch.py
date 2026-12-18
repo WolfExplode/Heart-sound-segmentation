@@ -77,3 +77,27 @@ def test_annotated_recordings_follows_renames(tmp_path):
     annotation.save(annotation.Annotation(lib.fingerprints.get(rec), 0.05, "old.wav", ()),
                     tmp_path / "old.annotation.json")
     assert batch.annotated_recordings([tmp_path], lib) == [(rec, tmp_path / "old.annotation.json")]
+
+
+def test_parallel_run_fingerprints_in_workers_and_caches_them(tmp_path):
+    import soundfile as sf
+
+    from pcg import analysis, audio
+    from test_engine_core import make_synthetic_pcg
+
+    paths = []
+    for i, bpm in enumerate((70.0, 90.0)):
+        sig, _ = make_synthetic_pcg(15.0, bpm=bpm)
+        paths.append(tmp_path / f"rec{i}.wav")
+        sf.write(paths[-1], sig.samples, sig.sample_rate, subtype="PCM_16")
+    lib = analysis.Library(tmp_path / "lib")
+    assert all(lib.fingerprints.lookup(p) is None for p in paths)
+
+    results = batch.run([batch.Job(str(p)) for p in paths], batch.RunSettings(jobs=2), lib)
+
+    assert sorted(r.ok for r in results) == [True, True], [r.error for r in results]
+    fresh = analysis.Library(tmp_path / "lib")  # reloads fingerprints.json from disk
+    for p in paths:
+        fp = audio.fingerprint(p)
+        assert fresh.fingerprints.lookup(p) == fp
+        assert lib.latest(fp) is not None

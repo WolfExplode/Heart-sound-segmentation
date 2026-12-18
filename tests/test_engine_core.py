@@ -166,3 +166,77 @@ def test_bundled_models_match_feature_schemas():
     validate_feature_schema(bundle.s1_model, s1_tbl.names)
     s2_tbl = build_s2_cycle_features(props.candidates[:6], cond.envelope, cond.sample_rate, probs)
     validate_feature_schema(bundle.s2_model, s2_tbl.names)
+
+
+def test_gaussian_kernel_smooth_matches_dense_sum():
+    from pcg.engine.math_utils import gaussian_kernel_smooth
+
+    rng = np.random.default_rng(3)
+    t = np.sort(rng.uniform(0.0, 3000.0, 4000))
+    y = 70.0 + 30.0 * np.sin(t / 200.0) + rng.normal(0.0, 2.0, t.size)
+    t[1500:1520] = t[1499]  # duplicate timestamps
+    t_eval = np.concatenate([t, rng.uniform(-50.0, 3050.0, 500), [5000.0]])  # unsorted, out of range
+    w = np.exp(-0.5 * ((t[None, :] - t_eval[:, None]) / 1.0) ** 2)
+    ws = w.sum(axis=1)
+    dense = np.where(ws <= 1e-12, y.mean(), (w @ y) / np.where(ws <= 1e-12, 1.0, ws))
+    np.testing.assert_allclose(gaussian_kernel_smooth(t_eval, t, y, 1.0), dense, rtol=1e-12, atol=1e-9)
+
+
+def test_intersects_any_matches_linear_scan():
+    from pcg.engine.timeline.repair import intersects_any, merge_sorted_intervals, spans_intersect
+
+    rng = np.random.default_rng(5)
+    n = 100_000
+    starts = rng.integers(-500, n + 500, 300)
+    merged = merge_sorted_intervals([(int(a), int(a + rng.integers(1, 400))) for a in starts])
+
+    def linear(lo, hi):
+        return any(
+            min(n, b) > max(0, a) and spans_intersect(lo, hi, max(0, a), min(n, b)) for a, b in merged
+        )
+
+    for lo in rng.integers(-1000, n + 1000, 3000):
+        hi = int(lo + rng.integers(0, 2000))
+        assert intersects_any(int(lo), hi, merged, n) == linear(int(lo), hi)
+    assert intersects_any(10, 20, [], n) is False
+
+
+def test_prominent_peaks_matches_scipy_find_peaks():
+    from scipy.signal import find_peaks
+
+    from pcg.engine.signal import _prominent_peaks
+
+    rng = np.random.default_rng(11)
+    sr = 600
+    env = np.abs(rng.normal(0.0, 0.05, sr * 600)).cumsum() % 1.0  # ripples, plateaus, wraps
+    env += np.repeat(rng.uniform(0.0, 2.0, 600), sr)  # level steps
+    env[sr * 100:sr * 160] = 0.01  # a minute of silence: the case SciPy scans end to end
+    for dist, prom in ((1, 0.05), (int(0.1 * sr), 0.2), (int(0.25 * sr), 1.0)):
+        expected = find_peaks(-env, distance=dist, prominence=prom)[0]
+        np.testing.assert_array_equal(_prominent_peaks(-env, dist, prom, window=int(20 * sr) | 1), expected)
+
+
+def test_median_mad_mask_windowed_matches_per_point_loop():
+    from pcg.engine.math_utils import median_mad_mask_windowed
+
+    def per_point(t, v, hw, k):
+        keep = np.ones(len(v), dtype=bool)
+        for i in range(len(v)):
+            lo, hi = int(np.searchsorted(t, t[i] - hw, "left")), int(np.searchsorted(t, t[i] + hw, "right"))
+            if hi > lo:
+                med = float(np.median(v[lo:hi]))
+                mad = float(np.median(np.abs(v[lo:hi] - med)))
+                if mad > 1e-9:
+                    keep[i] = abs(v[i] - med) <= k * mad
+        return keep
+
+    rng = np.random.default_rng(1)
+    t = np.sort(rng.uniform(0.0, 2000.0, 3000))
+    v = 120.0 + 20.0 * np.sin(t / 300.0) + rng.normal(0.0, 4.0, t.size)
+    v[::97] += 60.0
+    v[50:60] = 100.0  # flat run: MAD of zero
+    t[200:210] = t[200]  # duplicate timestamps
+    v[300] = np.nan
+    for hw, k in ((10.0, 2.0), (3.0, 3.0), (0.0, 2.0)):
+        np.testing.assert_array_equal(median_mad_mask_windowed(t, v, hw, k), per_point(t, v, hw, k))
+    assert median_mad_mask_windowed(np.empty(0), np.empty(0), 10.0, 2.0).size == 0

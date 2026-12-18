@@ -95,6 +95,18 @@ __all__ = [
 ]
 
 PAINT_KEYS = {QtCore.Qt.Key.Key_N: an.NOISY, QtCore.Qt.Key.Key_M: an.NO_HEARTBEAT}
+# Event types Workspace.eventFilter acts on; it sees every event in the app, so all others return at once.
+_FILTERED_EVENTS = frozenset({
+    QtCore.QEvent.Type.ShortcutOverride,
+    QtCore.QEvent.Type.MouseButtonPress,
+    QtCore.QEvent.Type.MouseButtonRelease,
+    QtCore.QEvent.Type.MouseMove,
+    QtCore.QEvent.Type.Leave,
+    QtCore.QEvent.Type.KeyPress,
+    QtCore.QEvent.Type.KeyRelease,
+    QtCore.QEvent.Type.ApplicationDeactivate,
+    QtCore.QEvent.Type.Hide,
+})
 
 
 def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> Tuple[bool, Optional[float]]:
@@ -459,6 +471,8 @@ class Workspace(QtWidgets.QWidget):
     # ─────────────────────────────────────────────────────────────────────
     def eventFilter(self, obj, ev):
         t = ev.type()
+        if t not in _FILTERED_EVENTS:
+            return False
         focus = QtWidgets.QApplication.focusWidget()
         editing_metadata = focus is not None and self.recording_panel.isAncestorOf(focus)
         if editing_metadata and t == QtCore.QEvent.Type.ShortcutOverride:

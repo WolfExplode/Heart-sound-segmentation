@@ -1,6 +1,7 @@
 """HF-noise clearing, frequent-overlap safeguard, and scaled cardiac cycle interpolation."""
 from __future__ import annotations
 
+import bisect
 import logging
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -51,7 +52,12 @@ def spans_intersect(a0: int, a1: int, b0: int, b1: int) -> bool:
 
 
 def intersects_any(lo: int, hi: int, merged: Sequence[Tuple[int, int]], n_samples: int) -> bool:
-    for nlo, nhi in merged:
+    """True if ``[lo, hi)`` meets any interval of *merged* (sorted, disjoint, as from merge_sorted_intervals)."""
+    # Disjoint sorted intervals have increasing ends: skip straight to the first that ends after lo.
+    first = bisect.bisect_right(merged, int(lo), key=lambda iv: int(iv[1]))
+    for nlo, nhi in merged[first:]:
+        if int(nlo) >= int(hi):
+            break
         nlo = max(0, int(nlo))
         nhi = min(n_samples, int(nhi))
         if nhi > nlo and spans_intersect(lo, hi, nlo, nhi):
