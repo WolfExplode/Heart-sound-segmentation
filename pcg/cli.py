@@ -1,0 +1,257 @@
+"""Command line: `python -m pcg <command>`.
+
+    analyze  PATHS...                          run the engine, store Analyses in the library
+    reanalyze-range RECORDING --from S --to S  rerun a selection, return labels as JSON
+    inspect  RECORDING --from S --to S         text dump of a window
+    export   RECORDING ...                     BPM CSV / chart / summary
+    rename   PATHS...                          write each recording's BPM into its filename
+    app      [PATHS...] [--analyze]            open the desktop workspace (default)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from pathlib import Path
+import sys
+from typing import List, Optional
+
+from pcg import analysis, annotation, audio, batch, context, export
+from pcg.export import summary_text, write_bpm_csv
+
+
+def _utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+def _library(args) -> analysis.Library:
+    return analysis.Library(args.library)
+
+
+def open_latest(path: str, lib: analysis.Library, channel: Optional[str] = None) -> analysis.Analysis:
+    fp = lib.fingerprints.get(path)
+    found = lib.latest(fp, channel)
+    if found is None:
+        raise SystemExit(f"no Analysis for {Path(path).name} — run `python -m pcg analyze` first")
+    return lib.open(found)
+
+
+def cmd_analyze(args) -> int:
+    lib = _library(args)
+    paths = batch.collect(args.paths)
+    if not paths:
+        print("no audio files found", file=sys.stderr)
+        return 1
+    settings = batch.RunSettings(channel=args.channel, jobs=args.jobs)
+    jobs = [batch.Job(str(p), args.bpm, args.start) for p in paths]
+
+    def on_progress(path: str, msg: str) -> None:
+        if args.progress_json:
+            print(json.dumps({"progress": msg}), flush=True)
+        elif args.verbose:
+            print(f"  {Path(path).name}: {msg}", flush=True)
+
+    failed = 0
+
+    def on_done(r: batch.JobResult) -> None:
+        nonlocal failed
+        name = Path(r.path).name
+        if args.progress_json:
+            print(json.dumps({"done": r.analyses, "error": r.error}), flush=True)
+        if not r.ok:
+            failed += 1
+            print(f"FAILED  {name}: {r.error}", flush=True)
+            return
+        for bpm, gate_failed, reasons in zip(r.bpm, r.gate_failed, r.gate_reasons):
+            rng = f"{bpm['start_bpm']:.0f}, {bpm['min_bpm']:.0f}-{bpm['max_bpm']:.0f} BPM" if bpm else "no BPM"
+            gate = f"  GATE: {'; '.join(reasons)}" if gate_failed else ""
+            if not args.progress_json:
+                print(f"ok      {name}: {rng}{gate}", flush=True)
+        if args.rename and len(r.bpm) == 1:
+            new, why = batch.rename_with_bpm(r.path, r.bpm[0])
+            if not args.progress_json:
+                print(f"        renamed -> {new.name}" if new else f"        not renamed: {why}", flush=True)
+
+    batch.run(jobs, settings, lib, on_progress=on_progress, on_done=on_done)
+    return 1 if failed else 0
+
+
+def cmd_inspect(args) -> int:
+    lib = _library(args)
+    a = open_latest(args.recording, lib, args.channel)
+    ann = None
+    dis = None
+    found = annotation.find_for_recording(args.recording, a.fingerprint)
+    if found:
+        ann = annotation.load(found)
+        algo = annotation.from_states(a.states.start, a.states.end, a.states.state)
+        dis = annotation.disagreements(ann.spans, algo)
+    traces = args.traces.split(",") if args.traces else None
+    sys.stdout.write(context.window_text(
+        a, args.t_from, args.t_to, recording_path=args.recording, visible_traces=traces,
+        annotation=ann, disagreements=dis,
+    ))
+    return 0
+
+
+def cmd_reanalyze_range(args) -> int:
+    from pcg.reanalysis import run_range
+
+    def progress(message: str) -> None:
+        if args.progress_json:
+            print(json.dumps({"progress": message}), flush=True)
+
+    try:
+        result = run_range(
+            args.recording, args.t_from, args.t_to,
+            channel=args.channel, context_sec=args.context, bpm_hint=args.bpm, progress=progress,
+        )
+    except Exception as exc:
+        if args.progress_json:
+            print(json.dumps({"range_result": None, "error": str(exc)}), flush=True)
+        else:
+            print(f"Range analysis failed: {exc}", file=sys.stderr)
+        return 1
+    payload = {"range_result": result.to_dict()} if args.progress_json else result.to_dict()
+    print(json.dumps(payload), flush=True)
+    return 0
+
+
+def _load_annotation_spans(recording_path: str, a: analysis.Analysis) -> annotation.Spans:
+    found = annotation.find_for_recording(recording_path, a.fingerprint)
+    if not found:
+        raise SystemExit("no Annotation found next to the recording")
+    return annotation.load(found).spans
+
+
+def _bpm_series(args, a: analysis.Analysis, *, smoothed: bool = False):
+    spans = _load_annotation_spans(args.recording, a) if args.source == "annotation" else None
+    try:
+        return export.resolve_bpm_series(a, source=args.source, annotation_spans=spans, smoothed=smoothed)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def cmd_export(args) -> int:
+    lib = _library(args)
+    a = open_latest(args.recording, lib, args.channel)
+    if args.bpm_csv:
+        t, b, header = _bpm_series(args, a, smoothed=False)
+        write_bpm_csv(Path(args.bpm_csv), t, b, header)
+        print(f"wrote {args.bpm_csv}")
+    if args.summary:
+        Path(args.summary).write_text(summary_text(a), encoding="utf-8")
+        print(f"wrote {args.summary}")
+    if args.chart:
+        from pcg.app.chart import render_bpm_chart
+
+        t, b, _ = _bpm_series(args, a, smoothed=True)
+        env = a.trace("Algorithm envelope")
+        if env is None:
+            raise SystemExit("the Analysis has no envelope")
+        if not render_bpm_chart(t, b, env.t0, env.dt, env.y, 0.0, a.duration_sec).save(args.chart):
+            raise SystemExit(f"could not write {args.chart}")
+        print(f"wrote {args.chart}")
+    return 0
+
+
+def cmd_rename(args) -> int:
+    lib = _library(args)
+    for p in batch.collect(args.paths):
+        fp = lib.fingerprints.get(p)
+        found = lib.latest(fp, audio.CHANNEL_MIXED) or lib.latest(fp)
+        if not found:
+            print(f"skip    {p.name}: not analysed")
+            continue
+        new, why = batch.rename_with_bpm(p, analysis.load(found).summary.get("bpm"))
+        print(f"renamed {p.name} -> {new.name}" if new else f"skip    {p.name}: {why}")
+    return 0
+
+
+def cmd_app(args) -> int:
+    from pcg.app.main import main as app_main
+
+    return app_main(list(args.paths), library=args.library, analyze=args.analyze)
+
+
+COMMANDS = ("analyze", "reanalyze-range", "inspect", "export", "rename", "app")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="python -m pcg", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("--library", default=None, help="Override PCG_LIBRARY or default library folder")
+    sub = ap.add_subparsers(dest="command")
+
+    p = sub.add_parser("analyze", help="run the engine on recordings")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--channel", choices=audio.CHANNEL_MODES, default=audio.CHANNEL_MIXED)
+    p.add_argument("--start", type=float, default=0.0)
+    p.add_argument("--bpm", type=float, default=None)
+    p.add_argument("-j", "--jobs", type=int, default=1)
+    p.add_argument("--rename", action="store_true")
+    p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--progress-json", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_analyze)
+
+    p = sub.add_parser("reanalyze-range", help="rerun a selection; return S1/S2 labels as JSON")
+    p.add_argument("recording")
+    p.add_argument("--from", dest="t_from", type=float, required=True)
+    p.add_argument("--to", dest="t_to", type=float, required=True)
+    p.add_argument("--channel", choices=("mixed", "left", "right"), default="mixed")
+    p.add_argument("--context", type=float, default=15.0)
+    p.add_argument("--bpm", type=float)
+    p.add_argument("--progress-json", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_reanalyze_range)
+
+    p = sub.add_parser("inspect", help="text dump of a time window")
+    p.add_argument("recording")
+    p.add_argument("--from", dest="t_from", type=float, required=True)
+    p.add_argument("--to", dest="t_to", type=float, required=True)
+    p.add_argument("--channel", default=None)
+    p.add_argument("--traces", default=None)
+    p.set_defaults(func=cmd_inspect)
+
+    p = sub.add_parser("export", help="export BPM CSV / summary / BPM chart")
+    p.add_argument("recording")
+    p.add_argument("--bpm-csv")
+    p.add_argument("--source", choices=("analysis", "annotation"), default="analysis")
+    p.add_argument("--summary")
+    p.add_argument("--chart")
+    p.add_argument("--channel", default=None)
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("rename", help="write BPM tags into filenames from existing Analyses")
+    p.add_argument("paths", nargs="+")
+    p.set_defaults(func=cmd_rename)
+
+    p = sub.add_parser("app", help="open the desktop workspace")
+    p.add_argument("paths", nargs="*")
+    p.add_argument("--analyze", action="store_true")
+    p.set_defaults(func=cmd_app)
+    return ap
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    _utf8_stdio()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    head = argv[:2] if argv[:1] == ["--library"] else []
+    rest = argv[len(head) :]
+    if not rest or (rest[0] not in COMMANDS and rest[0] not in ("-h", "--help")):
+        argv = head + ["app"] + rest
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.INFO if getattr(args, "verbose", False) else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
