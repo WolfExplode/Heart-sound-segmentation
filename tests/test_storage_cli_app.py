@@ -84,7 +84,7 @@ def test_analysis_save_load_present_export_and_cli(tmp_path, capsys):
 def test_present_layer_formats_numeric_attributions():
     sig, _ = make_synthetic_pcg(14.0, bpm=74.0)
     cfg = EngineConfig(detector="heuristic")
-    res = run_analysis(sig, cfg, start_bpm_hint=74.0)
+    res = run_analysis(sig, cfg)
     assert res.ok
     reasons = explain_timeline(res, cfg.timeline)
     assert len(reasons) == len(res.timeline.real_spans())

@@ -215,25 +215,21 @@ class AnalyzeWorker(QtCore.QObject):
         return self.proc is not None and self.proc.state() != QtCore.QProcess.ProcessState.NotRunning
 
     def start(self, recording_path: str, library: str, *, channel: str,
-              start_sec: float, bpm_hint: Optional[float]) -> None:
+              start_sec: float) -> None:
         if self.running:
             return
         args = ["-m", "pcg", "--library", library, "analyze", recording_path, "--progress-json", "-v",
                 "--channel", channel, "--start", str(start_sec)]
-        if bpm_hint is not None:
-            args += ["--bpm", str(bpm_hint)]
         self._range_mode = False
         self.started.emit(recording_path)
         self._start_process(args)
 
     def start_range(self, recording_path: str, start: float, end: float, *,
-                    channel: str, bpm_hint: Optional[float] = None) -> None:
+                    channel: str) -> None:
         if self.running:
             return
         args = ["-m", "pcg", "reanalyze-range", recording_path, "--progress-json",
                 "--from", str(start), "--to", str(end), "--channel", channel]
-        if bpm_hint is not None:
-            args += ["--bpm", str(bpm_hint)]
         self._range_mode = True
         self._start_process(args)
 

@@ -18,10 +18,12 @@ def place_s2_in_cycles(
     cfg: DecoderConfig,
     s2_model: Optional[Dict[str, np.ndarray]] = None,
 ) -> List[Tuple[int, int]]:
-    """Place one S2 inside each complete S1 -> S1 cycle without relying on heuristic pairs.
+    """Pair each complete S1 -> S1 cycle with its audible S2 (cycles without one stay unpaired).
 
     - When ``s2_model`` is available: predict S1 -> S2 delay from cycle duration, FrameNet
-      S2 probability trace (raw + 9-cycle median), and normalized cycle envelope.
+      S2 probability trace (raw + 9-cycle median), and normalized cycle envelope. The regressor
+      always returns a delay, and FrameNet infers S2 from rhythm even in silence, so the
+      envelope must also rise above the noise floor within 50 ms of the predicted time.
     - Otherwise: select the highest-P(S2) proposal inside the physiological S2 window.
     """
     n_s1 = len(s1_peaks)
@@ -37,6 +39,7 @@ def place_s2_in_cycles(
         delays_sec = tree_scores(ftable.values, s2_model, feature_names=ftable.names)
         min_off = max(1, int(round(cfg.s2_search_min_sec * sr)))
         max_off = max(min_off + 1, int(round(cfg.s2_search_max_sec * sr)))
+        reach_f, reach_s = int(round(0.05 * signal.frame_rate)), int(round(0.05 * sr))
         pairs: List[Tuple[int, int]] = []
         for i in range(n_s1 - 1):
             a, b = int(s1_peaks[i]), int(s1_peaks[i + 1])
@@ -44,7 +47,17 @@ def place_s2_in_cycles(
                 continue
             pred = a + int(round(float(delays_sec[i]) * sr))
             pred = max(a + min(min_off, (b - a) // 3), min(pred, min(b - 1, a + max_off)))
-            pairs.append((a, pred))
+            frame = int(round(pred * signal.frame_rate / float(sr)))
+            near_prob = frame_probs[max(0, frame - reach_f) : frame + reach_f + 1, 2]
+            loudest = float(signal.envelope[max(0, pred - reach_s) : pred + reach_s + 1].max())
+            s1_loudest = float(signal.envelope[max(0, a - reach_s) : a + reach_s + 1].max())
+            if (
+                loudest > cfg.s2_audible_floor_ratio * float(signal.noise_floor[pred])
+                and loudest > cfg.s2_audible_s1_ratio * s1_loudest
+                and len(near_prob)
+                and float(near_prob.max()) >= cfg.s2_audible_min_prob
+            ):
+                pairs.append((a, pred))
         return pairs
 
     # FrameNet S2 peak fallback when s2_regressor.npz is not yet trained

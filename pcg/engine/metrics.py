@@ -5,10 +5,11 @@ windowed/global HRV (time + Lomb-Scargle frequency domain) on one unified clock.
 """
 from __future__ import annotations
 
-import logging
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from scipy.ndimage import median_filter
 from scipy.signal import find_peaks, lombscargle
 
 from .config import MetricsConfig
@@ -21,58 +22,71 @@ from .math_utils import (
 )
 from .types import MetricsResult, WindowedHrv
 
-_LOMB_FREQS: Optional[np.ndarray] = None
-_LOMB_ANGULAR: Optional[np.ndarray] = None
+_VLF_HZ = (0.003, 0.04)
+_LF_HZ = (0.04, 0.15)
+_HF_HZ = (0.15, 0.40)
+_GLOBAL_SEGMENT_SEC = 300.0
 
 
-def _lomb_grid() -> Tuple[np.ndarray, np.ndarray]:
-    global _LOMB_FREQS, _LOMB_ANGULAR
-    if _LOMB_FREQS is None:
-        freqs = np.linspace(0.001, 0.5, 1000, dtype=np.float64)
-        angular = (2.0 * np.pi * freqs).astype(np.float64)
-        # Only the VLF..HF span (0.003-0.40 Hz) is ever integrated. Each periodogram value
-        # depends only on its own frequency, so evaluating just these points is exact.
-        used = (freqs >= 0.003) & (freqs <= 0.40)
-        _LOMB_FREQS, _LOMB_ANGULAR = freqs[used], angular[used]
-    return _LOMB_FREQS, _LOMB_ANGULAR
+@dataclass(frozen=True)
+class _RrSeries:
+    """Consecutive S1-S1 intervals and which of them are trustworthy enough for HRV."""
+
+    start: np.ndarray  # seconds
+    end: np.ndarray
+    rr_ms: np.ndarray
+    valid: np.ndarray
 
 
-def _lombscargle_band_powers(
-    times_sec: np.ndarray, rr_ms: np.ndarray, include_vlf: bool = False,
-) -> Optional[Dict[str, float]]:
-    if len(times_sec) < 10 or len(rr_ms) < 10 or len(times_sec) != len(rr_ms):
+def _rr_series(
+    s1_peaks: np.ndarray, sample_rate: int, repaired_s1: Optional[np.ndarray], cfg: MetricsConfig,
+) -> _RrSeries:
+    """Mark intervals usable for HRV: both beats measured, plausible length, close to the local median.
+
+    One missed, extra or interpolated beat changes RMSSD far more than real variability does,
+    so such intervals are excluded instead of being averaged in.
+    """
+    peaks = np.asarray(s1_peaks, dtype=np.float64)
+    t = peaks / float(sample_rate)
+    rr = np.diff(t)
+    valid = (rr >= cfg.hrv_min_rr_sec) & (rr <= cfg.hrv_max_rr_sec)
+    if repaired_s1 is not None and len(repaired_s1):
+        measured = ~np.isin(peaks, np.asarray(repaired_s1, dtype=np.float64))
+        valid &= measured[:-1] & measured[1:]
+    idx = np.flatnonzero(valid)
+    if len(idx):
+        local = median_filter(rr[idx], size=11, mode="nearest")
+        valid[idx] = np.abs(rr[idx] - local) <= cfg.hrv_max_rr_deviation * local
+    return _RrSeries(start=t[:-1], end=t[1:], rr_ms=rr * 1000.0, valid=valid)
+
+
+def _band_powers(rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsConfig) -> Optional[Dict[str, float]]:
+    """VLF/LF/HF power (ms^2) of the valid intervals inside one time window, or None if too few."""
+    lo = int(np.searchsorted(rr.start, start_sec, side="left"))
+    hi = int(np.searchsorted(rr.end, start_sec + length_sec, side="right"))
+    if hi <= lo:
         return None
-    freqs, angular = _lomb_grid()
-    ts = np.ascontiguousarray(np.asarray(times_sec, dtype=np.float64))
-    rr = np.ascontiguousarray(np.asarray(rr_ms, dtype=np.float64))
-    try:
-        pgram = lombscargle(ts, rr, angular, normalize=True)
-    except Exception as exc:
-        logging.warning("Lomb-Scargle failed: %s", exc)
+    ok = rr.valid[lo:hi]
+    t, y = rr.end[lo:hi][ok], rr.rr_ms[lo:hi][ok]
+    if len(y) < 20 or float(np.sum(y)) / 1000.0 < cfg.hrv_min_valid_fraction * length_sec:
         return None
+    t = t - t[0]
+    # Remove the mean and the heart-rate trend; either would leak into the low bands.
+    y = y - np.polyval(np.polyfit(t, y, 1), t)
+    # Four points per resolvable frequency step (1 / window length).
+    freqs = np.arange(_VLF_HZ[0], _HF_HZ[1], 0.25 / length_sec)
+    pgram = lombscargle(t, y, 2.0 * np.pi * freqs)
+    psd = 2.0 * float(t[-1]) / (len(t) - 1) * pgram  # one-sided, integrates to the variance
 
-    vlf_m = (freqs >= 0.003) & (freqs < 0.04)
-    lf_m = (freqs >= 0.04) & (freqs < 0.15)
-    hf_m = (freqs >= 0.15) & (freqs <= 0.40)
-    raw_vlf = float(np.trapezoid(pgram[vlf_m], freqs[vlf_m])) if np.any(vlf_m) else 0.0
-    raw_lf = float(np.trapezoid(pgram[lf_m], freqs[lf_m])) if np.any(lf_m) else 0.0
-    raw_hf = float(np.trapezoid(pgram[hf_m], freqs[hf_m])) if np.any(hf_m) else 0.0
-    raw_tot = raw_vlf + raw_lf + raw_hf
-    var_rr = float(np.var(rr_ms))
-    if raw_tot > 1e-20 and var_rr > 0:
-        scale = var_rr / raw_tot
-        vlf, lf, hf, tot = raw_vlf * scale, raw_lf * scale, raw_hf * scale, var_rr
-    else:
-        vlf, lf, hf, tot = raw_vlf, raw_lf, raw_hf, raw_tot
-    out = {
-        "lf_power": lf,
-        "hf_power": hf,
-        "total_power": tot,
-        "lf_hf_ratio": (lf / hf) if hf > 0 else 0.0,
-    }
-    if include_vlf:
-        out["vlf_power"] = vlf
-    return out
+    def band(edges: Tuple[float, float]) -> float:
+        inside = (freqs >= edges[0]) & (freqs < edges[1])
+        return float(np.trapezoid(psd[inside], freqs[inside]))
+
+    return {"vlf_power": band(_VLF_HZ), "lf_power": band(_LF_HZ), "hf_power": band(_HF_HZ)}
+
+
+def _ratio(lf: float, hf: float) -> float:
+    return lf / hf if hf > 0 else float("nan")
 
 
 def _empty_hrv() -> WindowedHrv:
@@ -81,74 +95,80 @@ def _empty_hrv() -> WindowedHrv:
 
 
 def calculate_windowed_hrv(
-    s1_peaks: np.ndarray, sample_rate: int, cfg: MetricsConfig = MetricsConfig(),
+    s1_peaks: np.ndarray,
+    sample_rate: int,
+    cfg: MetricsConfig = MetricsConfig(),
+    *,
+    repaired_s1: Optional[np.ndarray] = None,
 ) -> WindowedHrv:
-    peaks = np.asarray(s1_peaks, dtype=np.float64)
+    """Sliding HRV; windows without enough clean intervals are NaN rather than misleading."""
     win = int(cfg.hrv_window_size_beats)
     step = max(1, int(cfg.hrv_step_size_beats))
-    if len(peaks) < win or sample_rate <= 0:
+    if len(s1_peaks) <= win or sample_rate <= 0:
         return _empty_hrv()
 
-    rr_sec = np.diff(peaks) / float(sample_rate)
-    t_sec = peaks / float(sample_rate)
-    times: List[float] = []
-    rmssdcs: List[float] = []
-    sdnns: List[float] = []
-    bpms: List[float] = []
-    lf_p: List[float] = []
-    hf_p: List[float] = []
-    tot_p: List[float] = []
-    ratios: List[float] = []
+    rr = _rr_series(s1_peaks, sample_rate, repaired_s1, cfg)
+    starts = np.arange(0, len(rr.rr_ms) - win + 1, step)
+    # LF needs about two minutes of data, far longer than the beat window at exercise heart rates.
+    freq_sec = float(cfg.hrv_frequency_window_sec)
+    times = np.empty(len(starts), dtype=np.float64)
+    rmssdc, sdnn, bpm, lf, hf, ratio = (np.full(len(starts), np.nan) for _ in range(6))
 
-    for i in range(0, len(rr_sec) - win + 1, step):
-        w_ms = rr_sec[i : i + win] * 1000.0
-        mean_rr_s = float(np.mean(w_ms)) / 1000.0
-        sdnn = float(np.std(w_ms))
-        rmssd = float(np.sqrt(np.mean(np.diff(w_ms) ** 2)))
-        times.append(0.5 * float(t_sec[i] + t_sec[i + win]))
-        rmssdcs.append(rmssd / mean_rr_s if mean_rr_s > 0 else 0.0)
-        sdnns.append(sdnn)
-        bpms.append(60.0 / mean_rr_s if mean_rr_s > 0 else 0.0)
+    for n, i in enumerate(starts):
+        times[n] = 0.5 * (rr.start[i] + rr.end[i + win - 1])
+        ok = rr.valid[i : i + win]
+        if np.mean(ok) >= cfg.hrv_min_valid_fraction:
+            w_ms = rr.rr_ms[i : i + win]
+            mean_ms = float(np.mean(w_ms[ok]))
+            # Only differences between two neighbouring valid intervals are beat-to-beat changes.
+            diffs = np.diff(w_ms)[ok[:-1] & ok[1:]]
+            sdnn[n] = float(np.std(w_ms[ok]))
+            bpm[n] = 60000.0 / mean_ms
+            if len(diffs):
+                rmssdc[n] = float(np.sqrt(np.mean(diffs**2))) / (mean_ms / 1000.0)
         if cfg.enable_hrv_frequency_domain:
-            bp = _lombscargle_band_powers(t_sec[i : i + win], w_ms, include_vlf=False)
+            bp = _band_powers(rr, times[n] - 0.5 * freq_sec, freq_sec, cfg)
             if bp is not None:
-                lf_p.append(bp["lf_power"])
-                hf_p.append(bp["hf_power"])
-                tot_p.append(bp["total_power"])
-                ratios.append(bp["lf_hf_ratio"])
-            else:
-                lf_p.append(float("nan"))
-                hf_p.append(float("nan"))
-                tot_p.append(float("nan"))
-                ratios.append(float("nan"))
+                lf[n], hf[n] = bp["lf_power"], bp["hf_power"]
+                ratio[n] = _ratio(lf[n], hf[n])
 
-    if not times:
+    has_freq = bool(np.any(np.isfinite(lf)))
+    if not has_freq and not np.any(np.isfinite(rmssdc)):
         return _empty_hrv()
     return WindowedHrv(
-        time=np.asarray(times, dtype=np.float64),
-        rmssdc=np.asarray(rmssdcs, dtype=np.float64),
-        sdnn=np.asarray(sdnns, dtype=np.float64),
-        bpm=np.asarray(bpms, dtype=np.float64),
-        lf_power=np.asarray(lf_p, dtype=np.float64) if cfg.enable_hrv_frequency_domain else None,
-        hf_power=np.asarray(hf_p, dtype=np.float64) if cfg.enable_hrv_frequency_domain else None,
-        total_power=np.asarray(tot_p, dtype=np.float64) if cfg.enable_hrv_frequency_domain else None,
-        lf_hf_ratio=np.asarray(ratios, dtype=np.float64) if cfg.enable_hrv_frequency_domain else None,
+        time=times,
+        rmssdc=rmssdc,
+        sdnn=sdnn,
+        bpm=bpm,
+        lf_power=lf if has_freq else None,
+        hf_power=hf if has_freq else None,
+        lf_hf_ratio=ratio if has_freq else None,
     )
 
 
 def calculate_global_hrv_frequency(
-    s1_peaks: np.ndarray, sample_rate: int, cfg: MetricsConfig = MetricsConfig(),
+    s1_peaks: np.ndarray,
+    sample_rate: int,
+    cfg: MetricsConfig = MetricsConfig(),
+    *,
+    repaired_s1: Optional[np.ndarray] = None,
 ) -> Optional[Dict[str, float]]:
-    peaks = np.asarray(s1_peaks, dtype=np.float64)
-    if len(peaks) < 2 or sample_rate <= 0:
+    """Band powers averaged over the recording's clean five-minute segments."""
+    if len(s1_peaks) < 2 or sample_rate <= 0:
         return None
-    rr_sec = np.diff(peaks) / float(sample_rate)
-    rr_ms = rr_sec * 1000.0
-    t_sec = peaks[:-1] / float(sample_rate)
-    duration = float(t_sec[-1] - t_sec[0]) + (float(rr_sec[-1]) if len(rr_sec) else 0.0)
-    if duration < cfg.hrv_global_min_duration_sec or len(rr_ms) < 20:
+    rr = _rr_series(s1_peaks, sample_rate, repaired_s1, cfg)
+    first, last = float(rr.start[0]), float(rr.end[-1])
+    if last - first < cfg.hrv_global_min_duration_sec:
         return None
-    return _lombscargle_band_powers(t_sec, rr_ms, include_vlf=True)
+    seg = min(_GLOBAL_SEGMENT_SEC, last - first)
+    segments = [_band_powers(rr, first + k * seg, seg, cfg) for k in range(int((last - first) // seg))]
+    used = [s for s in segments if s is not None]
+    if not used:
+        return None
+    out = {k: float(np.mean([s[k] for s in used])) for k in used[0]}
+    out["total_power"] = out["vlf_power"] + out["lf_power"] + out["hf_power"]
+    out["lf_hf_ratio"] = _ratio(out["lf_power"], out["hf_power"])
+    return out
 
 
 def filter_instant_bpm_mad(
@@ -295,8 +315,13 @@ def calculate_metrics(
     cfg: MetricsConfig = MetricsConfig(),
     *,
     apply_mad_filter: bool = True,
+    repaired_s1: Optional[np.ndarray] = None,
 ) -> Optional[MetricsResult]:
-    """Compute unified BPM raster, HR trends, recovery window, and HRV from final S1 beats."""
+    """Compute unified BPM raster, HR trends, recovery window, and HRV from final S1 beats.
+
+    *repaired_s1* lists the beats interpolated by noise repair: they carry BPM through a noisy
+    stretch, but hold no real beat-to-beat timing, so HRV leaves them out.
+    """
     peaks = np.asarray(s1_peaks, dtype=np.int64)
     if len(peaks) < 2 or sample_rate <= 0:
         return None
@@ -334,23 +359,27 @@ def calculate_metrics(
     peak_rec = _steepest_slope(t_use[peak_i:], smoothed_at_beats[peak_i:], 20.0, rising=False) if len(t_use) else None
     peak_ex = _steepest_slope(t_use, smoothed_at_beats, 20.0, rising=True) if len(t_use) else None
 
-    whrv = calculate_windowed_hrv(peaks, sample_rate, cfg)
-    gfreq = calculate_global_hrv_frequency(peaks, sample_rate, cfg) if cfg.enable_hrv_frequency_domain else None
+    whrv = calculate_windowed_hrv(peaks, sample_rate, cfg, repaired_s1=repaired_s1)
+    gfreq = (
+        calculate_global_hrv_frequency(peaks, sample_rate, cfg, repaired_s1=repaired_s1)
+        if cfg.enable_hrv_frequency_domain else None
+    )
 
     hrv_summary: Dict[str, Any] = {}
     if len(smoothed_at_beats):
         hrv_summary["avg_bpm"] = float(np.mean(smoothed_at_beats))
         hrv_summary["min_bpm"] = float(np.min(smoothed_at_beats))
         hrv_summary["max_bpm"] = float(np.max(smoothed_at_beats))
+        hrv_summary["valid_interval_pct"] = 100.0 * float(np.mean(_rr_series(peaks, sample_rate, repaired_s1, cfg).valid))
     if not whrv.empty:
-        hrv_summary["avg_rmssdc"] = float(np.mean(whrv.rmssdc))
-        hrv_summary["avg_sdnn"] = float(np.mean(whrv.sdnn))
+        hrv_summary["avg_rmssdc"] = _nanmean(whrv.rmssdc)
+        hrv_summary["avg_sdnn"] = _nanmean(whrv.sdnn)
         if cfg.enable_hrv_frequency_domain and whrv.lf_hf_ratio is not None:
             hrv_summary["avg_lf_power"] = _nanmean(whrv.lf_power)
             hrv_summary["avg_hf_power"] = _nanmean(whrv.hf_power)
             hrv_summary["avg_lf_hf_ratio"] = _nanmean(whrv.lf_hf_ratio)
     if gfreq is not None:
-        hrv_summary["global_freq"] = gfreq
+        hrv_summary.update({f"global_{k}": v for k, v in gfreq.items()})
 
     return MetricsResult(
         bpm_times_raw=bpm_times_raw,

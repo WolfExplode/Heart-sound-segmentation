@@ -118,7 +118,7 @@ def test_tree_schema_validation_catches_reordered_or_missing_features():
 
 def test_heuristic_pipeline_end_to_end_and_zero_structural_defects():
     sig_in, s1_times = make_synthetic_pcg(20.0, bpm=75.0, hf_burst=(9.0, 10.2))
-    res = run_analysis(sig_in, EngineConfig(detector="heuristic"), start_bpm_hint=75.0)
+    res = run_analysis(sig_in, EngineConfig(detector="heuristic"))
     assert res.ok
     assert res.detector_used == "heuristic"
     assert res.timeline is not None
@@ -289,25 +289,23 @@ def test_local_frame_period_matches_per_tick_autocorrelation():
         np.testing.assert_array_equal(got[1], want[1])
 
 
-def test_lombscargle_band_powers_match_full_frequency_grid():
-    from scipy.signal import lombscargle
+def test_silent_s2_becomes_a_lone_s1_instead_of_a_measured_s2():
+    sr, duration = 2000, 40.0
+    x = np.random.default_rng(0).normal(0.0, 0.002, int(sr * duration))
 
-    from pcg.engine.metrics import _lombscargle_band_powers
+    def burst(at: float, hz: float, amp: float) -> None:
+        n = int(0.08 * sr)
+        i = int(at * sr)
+        x[i : i + n] += amp * np.sin(2 * np.pi * hz * np.arange(n) / sr) * np.hanning(n)
 
-    rng = np.random.default_rng(4)
-    rr = 800.0 + 40.0 * np.sin(np.arange(300) * 0.7) + rng.normal(0.0, 15.0, 300)
-    ts = np.cumsum(rr) / 1000.0
-    got = _lombscargle_band_powers(ts, rr, include_vlf=True)
-
-    freqs = np.linspace(0.001, 0.5, 1000)
-    pgram = lombscargle(ts, rr, 2.0 * np.pi * freqs, normalize=True)
-
-    def band(lo, hi, closed=False):
-        m = (freqs >= lo) & ((freqs <= hi) if closed else (freqs < hi))
-        return float(np.trapezoid(pgram[m], freqs[m]))
-
-    vlf, lf, hf = band(0.003, 0.04), band(0.04, 0.15), band(0.15, 0.40, closed=True)
-    scale = float(np.var(rr)) / (vlf + lf + hf)
-    assert got["vlf_power"] == pytest.approx(vlf * scale, rel=1e-12)
-    assert got["lf_power"] == pytest.approx(lf * scale, rel=1e-12)
-    assert got["hf_power"] == pytest.approx(hf * scale, rel=1e-12)
+    for s1 in np.arange(0.5, duration - 1.0, 0.8):
+        burst(s1, 60.0, 0.5)
+        if not 15.0 < s1 < 25.0:
+            burst(s1 + 0.3, 90.0, 0.35)
+    res = run_analysis(AudioSignal(x.astype(np.float32), sr))
+    s2 = [s for s in res.timeline.real_spans() if s.state == "S2"]
+    silent = {s.source for s in s2 if 15.5 < s.center / res.sample_rate < 24.5}
+    heard = {s.source for s in s2 if 2.0 < s.center / res.sample_rate < 14.0}
+    assert silent == {"nominal_s2"} and heard == {"measured"}
+    lone = [k / res.sample_rate for k, a in res.attributions.items() if a.label == "Lone S1"]
+    assert len([t for t in lone if 15.0 < t < 25.0]) >= 10 and not [t for t in lone if t < 14.0]

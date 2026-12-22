@@ -17,8 +17,8 @@ from . import theme
 from .state import AnalyzeWorker, Settings
 from .widgets import PillDelegate
 
-COLS = ["Recording", "Start BPM", "Skip (s)", "Status", "Result", ""]
-C_NAME, C_BPM, C_START, C_STATUS, C_RESULT, C_STALE = range(len(COLS))
+COLS = ["Recording", "Skip (s)", "Status", "Result", ""]
+C_NAME, C_START, C_STATUS, C_RESULT, C_STALE = range(len(COLS))
 
 # Engine stderr: log records are "LEVEL logger: message" (pcg.cli's logging format).
 _LOG_RECORD = re.compile(r"^(DEBUG|INFO|WARNING|ERROR|CRITICAL) (\S+): ")
@@ -28,7 +28,6 @@ _PY_WARNING = re.compile(r"^\S.*:\d+: \w*Warning: ")
 @dataclass
 class Row:
     path: str
-    bpm_override: Optional[float] = None
     start_sec: float = 0.0
     status: str = "queued"
     result: str = ""
@@ -245,16 +244,9 @@ class RunScreen(QtWidgets.QWidget):
             return it
 
         cell(C_NAME, Path(r.path).name, tip=r.path)
-        hint = batch.start_bpm_from_filename(r.path)
-        bpm_item = cell(C_BPM, "" if r.bpm_override is None else f"{r.bpm_override:g}", editable=True,
-                        tip=f"from filename: {hint:g}" if hint else "no filename tag")
-        if r.bpm_override is None and hint:
-            bpm_item.setText(f"{hint:g}")
-            bpm_item.setForeground(theme.qcolor(theme.TEXT_3))
         start = cell(C_START, f"{r.start_sec:g}", editable=True)
-        for it in (bpm_item, start):
-            it.setFont(theme.mono_font())
-            it.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        start.setFont(theme.mono_font())
+        start.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
         cell(C_STATUS, r.status)
         res = cell(C_RESULT, r.result)
         if "⚠" in r.result or r.status == "failed":
@@ -268,10 +260,7 @@ class RunScreen(QtWidgets.QWidget):
         r = self.rows[item.row()]
         text = item.text().strip()
         try:
-            if item.column() == C_BPM:
-                hint = batch.start_bpm_from_filename(r.path)
-                r.bpm_override = None if not text or (hint and float(text) == hint) else float(text)
-            elif item.column() == C_START:
+            if item.column() == C_START:
                 r.start_sec = max(0.0, float(text or 0))
         except ValueError:
             pass
@@ -356,9 +345,8 @@ class RunScreen(QtWidgets.QWidget):
             w.log.connect(lambda line, p=r: self._log_stderr(p, line))
             w.finished.connect(lambda paths, err, p=r.path: self._finished(p, paths, err))
             self.workers[r.path] = w
-            hint = r.bpm_override if r.bpm_override is not None else batch.start_bpm_from_filename(r.path)
             w.start(r.path, str(self.library.root), channel=self._settings.channel,
-                    start_sec=r.start_sec, bpm_hint=hint)
+                    start_sec=r.start_sec)
             self._set_status(r.path, "starting…")
 
     # ── console log ──────────────────────────────────────────────────────

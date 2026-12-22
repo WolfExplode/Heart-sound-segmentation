@@ -1,4 +1,4 @@
-"""Policy-driven Pass 3 StateTimeline builder and beat-attribution reconciler."""
+"""Policy-driven StateTimeline builder and beat-attribution reconciler."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -24,7 +24,7 @@ from .repair import active_noise_intervals, intersects_any, noise_sample_interva
 
 @dataclass(frozen=True)
 class TimelineResult:
-    """Typed outputs of Pass 3 cardiac-state construction and HF-noise repair."""
+    """Typed outputs of cardiac-state construction and HF-noise repair."""
 
     timeline: StateTimeline
     s1_peaks: np.ndarray

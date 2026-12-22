@@ -17,7 +17,7 @@ def _analysis(**over):
     ]
     a = A.Analysis(
         fingerprint="f" * 32, channel="mixed", recording_name="r.wav", created="2026-10-01T00:00:00",
-        params=A._jsonable(A.effective_config({}).to_dict()), run_settings={}, start_bpm_hint=None,
+        params=A._jsonable(A.effective_config({}).to_dict()), run_settings={},
         code_fingerprint=A.code_fingerprint(), algorithm_used="learned", algorithm_switch_reason=None,
         sample_rate=600, duration_sec=5.0, time_offset_sec=0.0, summary={"bpm": {"min_bpm": 60.0}},
         peaks=A.Peaks(time=np.array([1.0, 1.3]), amp=np.array([2.0, 1.0]), label=["S1 (Paired)", "S2 (Paired)"],
@@ -180,3 +180,18 @@ def test_is_inside(tmp_path):
     (tmp_path / "inputs" / "sub").mkdir(parents=True)
     assert recording.is_inside(tmp_path / "inputs" / "sub" / "x.wav", [tmp_path / "inputs"])
     assert not recording.is_inside(tmp_path / "inputs2" / "x.wav", [tmp_path / "inputs"])
+
+
+def test_analysis_saved_with_a_bpm_hint_still_opens(tmp_path):
+    import json
+    import zipfile
+
+    src, old = tmp_path / "new.analysis.zip", tmp_path / "old.analysis.zip"
+    A.save(_analysis(), src)
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(old, "w") as zout:
+        for name in zin.namelist():
+            data = zin.read(name)
+            if name == "manifest.json":
+                data = json.dumps({**json.loads(data), "start_bpm_hint": 88.0}).encode("utf-8")
+            zout.writestr(name, data)
+    assert A.load(old).recording_name == _analysis().recording_name

@@ -1,8 +1,8 @@
 """Canonical per-beat S1/S2 detection scoring (Springer et al. 2016 conventions)."""
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 import csv
-import hashlib
 import random
 from collections import defaultdict
 from pathlib import Path
@@ -29,20 +29,26 @@ def s2_centers(spans: Sequence[Span]) -> List[float]:
 def filter_to_windows(centers: Sequence[float], windows: Sequence[Tuple[float, float]]) -> List[float]:
     if not windows:
         return list(centers)
-    return [c for c in centers if any(a <= c <= b for a, b in windows)]
+    merged: List[List[float]] = []
+    for a, b in sorted(windows):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    starts = [a for a, _ in merged]
+    return [c for c in centers if (k := bisect_right(starts, c)) and c <= merged[k - 1][1]]
 
 
 def _greedy_match(ref: Sequence[float], pred: Sequence[float], tol: float) -> Tuple[List[Optional[int]], List[bool]]:
+    """Match each reference, in order, to its nearest unused prediction (*pred* must be sorted)."""
     used = [False] * len(pred)
     matched: List[Optional[int]] = []
     for rc in ref:
         best_j: Optional[int] = None
         best_d = tol
-        for j, pc in enumerate(pred):
-            if used[j]:
-                continue
-            d = abs(pc - rc)
-            if d <= best_d:
+        for j in range(bisect_left(pred, rc - tol - 1e-9), bisect_right(pred, rc + tol + 1e-9)):
+            d = abs(pred[j] - rc)
+            if not used[j] and d <= best_d:
                 best_d = d
                 best_j = j
         if best_j is not None:
@@ -57,6 +63,7 @@ def score_file(
     opposite_pred: Sequence[float],
     tolerances: Tuple[float, ...] = DEFAULT_TOLERANCES_SEC,
 ) -> Dict[float, Dict[str, int]]:
+    pred, opposite_pred = sorted(pred), sorted(opposite_pred)
     out: Dict[float, Dict[str, int]] = {}
     for tol in tolerances:
         ref_to_pred, pred_used = _greedy_match(ref, pred, tol)
@@ -66,7 +73,7 @@ def score_file(
         flip = sum(
             1
             for i, j in enumerate(ref_to_pred)
-            if j is None and any(abs(pc - ref[i]) <= tol for pc in opposite_pred)
+            if j is None and bisect_left(opposite_pred, ref[i] - tol) < bisect_right(opposite_pred, ref[i] + tol)
         )
         out[tol] = {"tp": tp, "fn": fn, "fp": fp, "flip": flip}
     return out
@@ -122,18 +129,6 @@ def split_circor_recordings(root: Path | str) -> Tuple[List[Tuple[Path, Path]], 
     train_subjects = {wav.stem.split("_")[0] for wav, _ in train}
     test = [(wav, tsv) for wav, tsv in recs if wav.stem.split("_")[0] not in train_subjects]
     return train, test
-
-
-def manual_held_out_set(annotation_paths: Sequence[Path]) -> set[Path]:
-    """Deterministically reserve 25% of each difficulty subfolder as unseen manual test files."""
-    reserved: set[Path] = set()
-    for group in sorted({p.parent for p in annotation_paths}):
-        members = sorted(
-            (p for p in annotation_paths if p.parent == group),
-            key=lambda p: hashlib.sha256(p.name.encode("utf-8")).digest(),
-        )
-        reserved.update(members[: max(1, round(len(members) / 4))])
-    return reserved
 
 
 def load_pascal_tasks(root: Path | str) -> List[Tuple[str, Path, List[float]]]:

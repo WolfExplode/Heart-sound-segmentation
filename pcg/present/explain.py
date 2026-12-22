@@ -102,7 +102,10 @@ def explain_span(
             notes.append(f"{span.state}: duration {meas_ms} ms.")
         if span.state == "S2" and span.s2 is not None:
             if span.source == "nominal_s2":
-                notes.append(f"S2 placed at {_mmssmmm(span.s2, sr)} from Weissler nominal systole ({ivs.s1_s2_nominal:.3f}s).")
+                notes.append(
+                    f"No audible S2: placed at {_mmssmmm(span.s2, sr)} from the expected systole "
+                    f"({ivs.s1_s2_nominal:.3f}s)."
+                )
             else:
                 notes.append(f"S2 placed at {_mmssmmm(span.s2, sr)} by detector.")
 

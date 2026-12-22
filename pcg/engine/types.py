@@ -189,7 +189,7 @@ class BeatAttribution:
 
 @dataclass(frozen=True)
 class DetectionResult:
-    """Outputs of a BeatDetector adapter before Pass 3 timeline construction."""
+    """Outputs of a BeatDetector adapter before timeline construction."""
 
     detector_name: str
     s1_peaks: np.ndarray                     # sorted int64 S1 sample indices
@@ -253,7 +253,6 @@ class WindowedHrv:
     bpm: np.ndarray
     lf_power: Optional[np.ndarray] = None
     hf_power: Optional[np.ndarray] = None
-    total_power: Optional[np.ndarray] = None
     lf_hf_ratio: Optional[np.ndarray] = None
 
     @property

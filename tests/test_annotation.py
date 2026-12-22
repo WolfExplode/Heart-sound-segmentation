@@ -255,3 +255,10 @@ def test_smooth_series_damps_one_bad_interval_and_keeps_a_constant():
 def test_smooth_series_handles_empty_and_single_point():
     assert an.smooth_series(np.array([]), np.array([]), 1.0).size == 0
     assert an.smooth_series(np.array([1.0]), np.array([120.0]), 1.0)[0] == 120.0
+
+
+def test_from_states_leaves_out_s2_nobody_heard():
+    spans = an.from_states(
+        [0.0, 0.3, 1.0, 1.3], [0.1, 0.4, 1.1, 1.4], ["S1", "S2", "S1", "S2"], sources=["", "nominal_s2", "", ""],
+    )
+    assert [s.kind for s in spans] == ["S1", "S1", "S2"]

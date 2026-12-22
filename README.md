@@ -1,7 +1,108 @@
-# Heartbeat BPM Analyzer (v3 Clean-Slate Architecture)
+# Heartbeat BPM Analyzer
 
-Analyze phonocardiogram (PCG) heart sound recordings, label S1 and S2 cardiac
-states, inspect diagnostic traces, and export single-clock BPM and HRV curves.
+Turn a recording of a heartbeat into heart rate over time. The app finds every S1 and S2 heart
+sound in a phonocardiogram (PCG), lets you review and correct them, and exports BPM and HRV.
+It is built for recordings made with household microphones, including during exercise.
+
+> Not a medical device. The results are estimates for personal and research use, not for diagnosis.
+
+This is a clean rewrite of [bpm_analysis](https://github.com/WolfExplode/bpm_analysis), which keeps
+the earlier engine, detector research and Springer 2015 comparisons. Terms such as Recording,
+Analysis, Annotation, Lone S1 and Defect are defined in [CONTEXT.md](CONTEXT.md).
+
+## Installation
+
+Python 3.11 or newer, from the repository root:
+
+```powershell
+python -m pip install -e .
+```
+
+Add `.[dev]` for tests, `.[training]` for model fitting, or `.[build]` for the Windows executable.
+Formats that libsndfile cannot read (m4a and video files) also need
+[FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) on your PATH.
+
+## Using the app
+
+```powershell
+python -m pcg                 # run screen + workspace
+python -m pcg app rec.wav     # open one recording in the workspace
+```
+
+**Run screen:** drop recordings or folders, pick the channel and number of parallel jobs, then Run.
+Double-click a row to open it. "Write BPM into filenames" adds a `[start,min-maxbpm]` tag.
+
+**Workspace:** stacked lanes on one time axis: states (Analysis against Annotation), signal, heart
+rate, HRV and optional debug traces. Hover a peak or state to see why it was labelled that way.
+
+| Key | Action |
+|---|---|
+| Space / T | play or pause / switch between original and filtered audio |
+| Click, left-drag / middle-drag, wheel | move or scrub the playhead / pan, zoom |
+| Shift+drag / Shift+click | select a loop region / clear it |
+| 1 / 2 | place S1 / S2 at the playhead |
+| X or Del / F | delete / relabel S1 ↔ S2 |
+| N + drag | Noisy: a heartbeat may be present but noise hides it |
+| M + drag | No heartbeat audio: for example, the stethoscope was lifted |
+| A | replace the selected region with the algorithm's output |
+| ] / [ | next / previous Defect or Disagreement |
+| Ctrl+Z / Ctrl+Shift+Z / Ctrl+S | undo / redo / save the Annotation |
+| Ctrl+R / Ctrl+Shift+R | re-run the recording / re-label only the selection |
+| Ctrl+Shift+E / Ctrl+Shift+C | export / copy the visible window as text for an LLM |
+
+Help → Keys lists the rest.
+
+- **Re-label selection** analyzes the selection with 15 seconds of context on each side and replaces
+  only the labels inside it. It is one undo step and is saved only with Ctrl+S.
+- **Recovery starts** (the descending-curve button) measure heart-rate recovery from a marker to
+  30 seconds and 1, 2, 3, 5, 10, 15, 20 and 30 minutes. Lines stop at missing data, at the next marker, or when BPM
+  rises at least 5 above its low for 10 seconds.
+- **Annotations** are saved as `<recording>.annotation.json` beside the recording. For recordings in a
+  protected folder (`inputs/` by default), Save asks where to put them.
+- **Analyses** are keyed by the decoded audio, so renaming a recording keeps its results. They live in
+  `library/` in a checkout and `~/.pcg/library/` otherwise. Set `PCG_LIBRARY` or pass
+  `--library PATH` before the command to change that. A **Stale** badge means the engine or its
+  settings changed since the run; nothing re-runs until you ask.
+
+## Command line
+
+```powershell
+python -m pcg analyze inputs/ -j 8 --rename       # analyze, store in the library, tag filenames
+python -m pcg export rec.wav --bpm-csv bpm.csv --summary summary.txt --chart bpm.png
+python -m pcg inspect rec.wav --from 120 --to 126 # text dump of a window
+python -m pcg reanalyze-range rec.wav --from 120 --to 126
+python -m pcg rename inputs/                      # tag filenames from existing Analyses
+```
+
+Add `--source annotation` to `export` for the BPM curve of your corrected labels. The CSV also works
+with the [Blender graphing project](https://github.com/WolfExplode/bpm_analysis/tree/7ee71df6c113560c272258663925d8e1670ad679/Blender%20BPM%20tool).
+[tools/DOpus_bpm_analysis.js](tools/DOpus_bpm_analysis.js) is a Directory Opus button that opens the
+selected files in the app.
+
+## How far to trust the results
+
+- **S2 can be inaudible**, especially at high heart rates. Such a cycle is a *Lone S1*: its S2 state is
+  placed from the expected timing, marked `nominal_s2`, and left out of new Annotations.
+- **HRV** uses only intervals between two measured beats that fit the local rhythm. Windows with
+  under 80% usable intervals are blank, and LF/HF needs two minutes of clean data. S1 timing error
+  still inflates beat-to-beat measures such as RMSSD in noisy recordings.
+- **RMSSDc** is RMSSD divided by the mean interval in seconds.
+
+## Benchmarks
+
+F1 in percent, matching each beat within 100 ms (`python -m benchmarking.run_benchmark`):
+
+| Recordings the models never saw | Files | S1, all beats | S1, average file | S2, all beats |
+|---|---:|---:|---:|---:|
+| Manual, held out | 26 | 99.81 | 99.38 | not checked by hand |
+| Manual, held out, unseen source | 18 | 99.81 | 99.45 | not checked by hand |
+| CirCor, unseen subjects | 862 | 97.06 | 95.30 | 97.01 |
+| PASCAL A+B | 105 | 82.08 | 85.21 | no labels scored |
+
+Expect scores nearer PASCAL's on short or unfamiliar recordings. The manual recordings resemble the
+training data, and their labels began as algorithm output, so those scores are optimistic. The
+[benchmark guide](benchmarking/README.md) explains the cohorts, and
+[baseline.json](benchmarking/baseline.json) holds the full results.
 
 ## Architecture
 
@@ -34,7 +135,7 @@ pcg/
     models/                 Schema-validated ModelBundle (feature_names + schema_version), FrameNet, HistGB trees
     detectors/
       protocol.py           Single BeatDetector seam
-      learned/              Heuristic-free S1 scoring lenses, cycle sequence DP, cycle-conditioned S2 regressor
+      learned/              S1 scoring lenses, cycle sequence DP, cycle-conditioned S2 regressor
       heuristic/            Quarantined standalone zero-ML BeatDetector adapter
     timeline/               Canonical StateTimeline (UNKNOWN margins), transient bounds, HF-noise repair + reconciliation
     metrics.py              Single-clock BPM belief, recovery window, HR trends, HRR, HRV
@@ -46,48 +147,21 @@ pcg/
     traces.py               Self-describing workspace Trace catalog
   app/                      PySide6 + PyQtGraph desktop run screen & annotation workspace
 training/                   End-to-end training from canonical .annotation.json & CirCor train split
-benchmarking/               Manual (all + held-out), CirCor unseen, PASCAL A+B, and structural defect benchmarks
+benchmarking/               Manual, CirCor unseen, PASCAL A+B, and structural defect benchmarks
+tools/                      Directory Opus button that opens the selection in the app
 tests/                      AST + runtime boundary tests, schema tests, engine, CLI, and offscreen Qt tests
 ```
 
-## Benchmarks vs. Original Engine
-
-All models in `pcg/engine/models/` (`frame_model.npz`, `s1_scorer.npz`, `s2_regressor.npz`)
-were trained cleanly from scratch using canonical `.annotation.json` annotations (75% split,
-4-fold source-grouped OOF) and the 1,000-file CirCor training split—strictly holding out
-all 27 Manual held-out files, all 862 CirCor unseen-subject recordings, and all 105 PASCAL
-A+B recordings. No Pass 1 / Pass 2 heuristic runs on the learned path.
-
-| Benchmark | Original Engine | B1: Heuristic (0-ML) | B2: FrameNet + DP | **B3: Full Learned (v3)** | **% of Original** |
-|---|---:|---:|---:|---:|---:|
-| **Manual (107) S1 @100ms** | 99.684% | 88.200% | 99.724% | **99.786%** | **100.10%** |
-| **Manual (107) S1 @60ms** | 99.621% | 88.014% | 99.653% | **99.726%** | **100.11%** |
-| **Manual (107) S2 @100ms** | 99.373% | 83.763% | 99.426% | **99.353%** | **99.98%** |
-| **Manual Held-Out (27) S1 @100ms** | 99.776% | 87.773% | 99.085% | **99.295%** | **99.52%** |
-| **Manual Held-Out (27) S1 @60ms** | 99.713% | 87.618% | 98.960% | **99.185%** | **99.47%** |
-| **CirCor Unseen (862) S1 @100ms** | 96.253% | 70.211% | 96.793% | **97.056%** | **100.83%** |
-| **CirCor Unseen (862) S1 @60ms** | 95.236% | 69.131% | 95.731% | **96.023%** | **100.83%** |
-| **CirCor Unseen (862) S2 @100ms** | 94.629% | 64.905% | 96.507% | **97.010%** | **102.52%** |
-| **CirCor Unseen (862) S2 @60ms** | 93.034% | 61.149% | 95.272% | **96.461%** | **103.68%** |
-| **PASCAL A+B (105) S1 @100ms** | 82.640% | 79.031% | 82.075% | **82.082%** | **99.32%** |
-| **PASCAL A+B (105) S1 @60ms** | 81.926% | 78.776% | 81.604% | **81.490%** | **99.47%** |
-| **Structural Defects (107 Manual)** | 116 cov + 19 swaps | **0** | **0** | **0** | **Eliminated** |
-
-## Installation & Usage
+## Development
 
 ```powershell
 python -m pip install -e ".[dev]"
 python -m pytest
-python -m ruff check pcg benchmarking training tests
+python -m ruff check .
+python -m benchmarking.run_benchmark --jobs 10
 ```
 
-```powershell
-python -m pcg                                    # Launch desktop workspace
-python -m pcg analyze inputs/ -j 8               # Analyze recordings into library/
-python -m pcg export rec.wav --bpm-csv bpm.csv   # Export BPM CSV
-python -m pcg inspect rec.wav --from 10 --to 20  # Text dump of a window
-python -m benchmarking.run_benchmark --jobs 10   # Run full benchmark suite
-```
+See [benchmarking](benchmarking/README.md) and [training](training/README.md).
 
 ## Windows executable
 

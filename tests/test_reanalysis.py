@@ -20,7 +20,7 @@ def audio_path(tmp_path):
     return path
 
 
-def test_range_context_channel_offset_and_hint(audio_path, monkeypatch):
+def test_range_context_channel_and_offset(audio_path, monkeypatch):
     captured = {}
 
     def engine(signal, params, **kwargs):
@@ -46,14 +46,13 @@ def test_range_context_channel_offset_and_hint(audio_path, monkeypatch):
         )
 
     monkeypatch.setattr(reanalysis, "run_analysis", engine)
-    result = reanalysis.run_range(audio_path, 20, 22, channel="right", bpm_hint=90)
+    result = reanalysis.run_range(audio_path, 20, 22, channel="right")
     assert (result.context_start, result.context_end) == (5, 37)
     assert [(s.kind, s.start, s.end) for s in result.spans] == [
         ("S1", 20, 20.2), ("S2", 21, 21.5), ("S1", 21.8, 22)]
     assert result.spans[0].clipped and result.spans[-1].clipped
     assert all(s.origin == an.ORIGIN_ALGORITHM for s in result.spans)
     assert captured["params"].signal.analysis_start_sec == 0
-    assert captured["kwargs"]["start_bpm_hint"] == 90
     assert list(audio_path.parent.iterdir()) == [audio_path]
     assert reanalysis.RangeResult.from_dict(result.to_dict()) == result
 
@@ -82,7 +81,6 @@ def test_range_rejects_empty_detection_and_out_of_recording(audio_path, monkeypa
     (-1, 2, {}), (1, 1, {}), (2, 1, {}), (float("nan"), 2, {}),
     (1, float("inf"), {}), (1, 2, {"context_sec": -1}),
     (1, 2, {"channel": "all"}),
-    (1, 2, {"bpm_hint": 0}), (1, 2, {"bpm_hint": float("nan")}),
 ])
 def test_invalid_requests_fail_before_decoding(start, end, kwargs):
     with pytest.raises(ValueError):
@@ -140,7 +138,7 @@ def test_real_pipeline_on_synthetic_pcg(tmp_path):
             signal += amplitude * np.exp(-(relative / .025) ** 2) * np.sin(2 * np.pi * frequency * relative)
     path = tmp_path / "pcg.wav"
     sf.write(path, signal, sr, subtype="FLOAT")
-    result = reanalysis.run_range(path, 6, 8, context_sec=5, bpm_hint=80)
+    result = reanalysis.run_range(path, 6, 8, context_sec=5)
     assert result.algorithm == "learned"
     assert (result.start, result.end, result.context_start, result.context_end) == (6, 8, 1, 13)
     assert len(result.spans) >= 2

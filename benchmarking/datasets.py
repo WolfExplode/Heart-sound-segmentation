@@ -10,7 +10,6 @@ def dataset_root() -> Path:
     if override:
         return Path(override).expanduser().resolve()
     candidates = [
-        Path(r"c:\Users\WXP\Documents\GitHub\cardiology-research-library\Datasets\PCG"),
         Path(__file__).resolve().parents[2] / "cardiology-research-library" / "Datasets" / "PCG",
     ]
     for p in candidates:
@@ -25,7 +24,7 @@ def manual_root() -> Path:
         return Path(override).expanduser().resolve()
     candidates = [
         Path(__file__).resolve().parents[1] / "inputs",
-        Path(r"c:\Users\WXP\Documents\GitHub\bpm_analysis\inputs"),
+        Path(__file__).resolve().parents[2] / "bpm_analysis" / "inputs",
     ]
     for p in candidates:
         if p.is_dir():

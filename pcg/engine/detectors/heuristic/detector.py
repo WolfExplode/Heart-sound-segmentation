@@ -5,7 +5,7 @@ never required on the production path. Useful as a zero-weight baseline or fallb
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
 from scipy.signal import correlate
@@ -57,8 +57,6 @@ class HeuristicDetector:
         self,
         signal: ConditionedSignal,
         proposals: ProposalSet,
-        *,
-        start_bpm_hint: Optional[float] = None,
     ) -> DetectionResult:
         peaks = proposals.envelope_peaks
         sr = signal.sample_rate
@@ -74,9 +72,7 @@ class HeuristicDetector:
                 learned_phase=False,
             )
 
-        rr_est = (60.0 / float(start_bpm_hint)) if (start_bpm_hint and start_bpm_hint > 0) else _estimate_period_sec(
-            signal.envelope, sr, self.config,
-        )
+        rr_est = _estimate_period_sec(signal.envelope, sr, self.config)
         bpm_est = float(np.clip(60.0 / max(rr_est, 0.2), self.config.min_bpm, self.config.max_bpm))
         ivs = cardiac_intervals(bpm_est, self.timeline_config)
         sys_exp = ivs.s1_s2_nominal

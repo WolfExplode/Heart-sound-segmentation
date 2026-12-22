@@ -1,7 +1,7 @@
 """Unified benchmark suite for the remade engine: Manual (all + held-out), CirCor unseen, PASCAL A+B.
 
 Usage:
-    python -m benchmarking.run_benchmark [--detector learned|heuristic] [--jobs 10] [--baseline PATH]
+    python -m benchmarking.run_benchmark [--detector learned|heuristic] [--jobs 10] [--output PATH] [--baseline PATH]
 """
 from __future__ import annotations
 
@@ -11,9 +11,7 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import sys
-import time
 from typing import Any, Dict, List, Optional, Tuple
 
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
@@ -27,14 +25,20 @@ from benchmarking.scoring import (  # noqa: E402
     labeled_windows,
     load_circor_tsv,
     load_pascal_tasks,
-    manual_held_out_set,
     s1_centers,
     s2_centers,
     score_file,
     split_circor_recordings,
 )
+from benchmarking.split import (  # noqa: E402
+    held_out_annotations,
+    is_excluded,
+    manual_pairs,
+    unseen_source_annotations,
+)
 from pcg import annotation, audio  # noqa: E402
 from pcg.engine import EngineConfig, run_analysis  # noqa: E402
+from pcg.engine.defects import KIND_PLAUSIBILITY  # noqa: E402
 
 _CFG: Optional[EngineConfig] = None
 
@@ -45,39 +49,13 @@ def _init_worker(cfg_dict: Dict[str, Any]) -> None:
     logging.getLogger().setLevel(logging.ERROR)
 
 
-def _extract_start_bpm(wav_path: Path) -> Optional[float]:
-    m = re.search(r"\[(\d+),\d+-\d+bpm\]", wav_path.name, re.IGNORECASE)
-    if m:
-        return float(m.group(1))
-    m = re.search(r"(\d+)bpm", wav_path.name, re.IGNORECASE)
-    return float(m.group(1)) if m else None
+def _failed_counts(gt: Dict[str, List[float]]) -> Dict[str, Any]:
+    """Score an analysis that produced nothing: every reference beat is missed."""
+    return {k: {str(t): v for t, v in score_file(ref, [], [], DEFAULT_TOLERANCES_SEC).items()} for k, ref in gt.items()}
 
 
-def collect_manual_pairs(root: Path) -> List[Tuple[Path, Path]]:
-    out: List[Tuple[Path, Path]] = []
-    for ann_path in sorted(root.rglob(f"*{annotation.SUFFIX}")):
-        stem = ann_path.name[: -len(annotation.SUFFIX)]
-        audio_files = [p for p in ann_path.parent.iterdir() if audio.is_audio_file(p)]
-        named = [p for p in audio_files if p.stem == stem]
-        if named:
-            out.append((named[0], ann_path))
-            continue
-        try:
-            fp = annotation.load(ann_path).fingerprint
-        except Exception:
-            continue
-        for p in audio_files:
-            try:
-                if audio.fingerprint(p) == fp:
-                    out.append((p, ann_path))
-                    break
-            except Exception:
-                continue
-    return out
-
-
-def _eval_manual_one(task: Tuple[str, str, bool]) -> Optional[Dict[str, Any]]:
-    wav_s, ann_s, is_held_out = task
+def _eval_manual_one(task: Tuple[str, str, bool, bool]) -> Optional[Dict[str, Any]]:
+    wav_s, ann_s, is_held_out, is_unseen_source = task
     wav_path, ann_path = Path(wav_s), Path(ann_s)
     ann = annotation.load(ann_path)
     derived = annotation.derived_states(ann.spans)
@@ -89,10 +67,12 @@ def _eval_manual_one(task: Tuple[str, str, bool]) -> Optional[Dict[str, Any]]:
 
     cfg = _CFG or EngineConfig()
     sig = audio.load_signal(wav_path)
-    hint = _extract_start_bpm(wav_path)
-    res = run_analysis(sig, cfg, start_bpm_hint=hint)
+    res = run_analysis(sig, cfg)
     if not res.ok or res.timeline is None:
-        return {"file": wav_path.name, "held_out": is_held_out, "failed": True}
+        return {
+            "file": wav_path.name, "held_out": is_held_out, "unseen_source": is_unseen_source, "failed": True,
+            "defects": {}, **_failed_counts({"s1": gt_s1, "s2": gt_s2}),
+        }
 
     p_s1 = filter_to_windows(res.timeline.sound_centers_sec("S1").tolist(), scored_windows)
     p_s2 = filter_to_windows(res.timeline.sound_centers_sec("S2").tolist(), scored_windows)
@@ -106,6 +86,7 @@ def _eval_manual_one(task: Tuple[str, str, bool]) -> Optional[Dict[str, Any]]:
     return {
         "file": wav_path.name,
         "held_out": is_held_out,
+        "unseen_source": is_unseen_source,
         "failed": False,
         "s1": {str(k): v for k, v in s1_c.items()},
         "s2": {str(k): v for k, v in s2_c.items()},
@@ -123,7 +104,7 @@ def _eval_circor_one(task: Tuple[str, str]) -> Optional[Dict[str, Any]]:
     cfg = _CFG or EngineConfig()
     res = run_analysis(audio.load_signal(wav_s), cfg)
     if not res.ok or res.timeline is None:
-        return {"file": os.path.basename(wav_s), "failed": True}
+        return {"file": os.path.basename(wav_s), "failed": True, **_failed_counts({"s1": gt_s1, "s2": gt_s2})}
     p_s1 = filter_to_windows(res.timeline.sound_centers_sec("S1").tolist(), windows)
     p_s2 = filter_to_windows(res.timeline.sound_centers_sec("S2").tolist(), windows)
     return {
@@ -139,7 +120,7 @@ def _eval_pascal_one(task: Tuple[str, str, List[float]]) -> Optional[Dict[str, A
     cfg = _CFG or EngineConfig()
     res = run_analysis(audio.load_signal(wav_s), cfg)
     if not res.ok or res.timeline is None:
-        return {"file": os.path.basename(wav_s), "group": group, "failed": True}
+        return {"file": os.path.basename(wav_s), "group": group, "failed": True, **_failed_counts({"s1": gt_s1})}
     p_s1 = res.timeline.sound_centers_sec("S1").tolist()
     p_s2 = res.timeline.sound_centers_sec("S2").tolist()
     return {
@@ -151,17 +132,68 @@ def _eval_pascal_one(task: Tuple[str, str, List[float]]) -> Optional[Dict[str, A
 
 
 def _pool(rows: List[Dict[str, Any]], key: str) -> Dict[str, Dict[str, Any]]:
+    """Pooled counts and scores, plus the per-file mean F1 that long recordings cannot dominate."""
     out: Dict[str, Dict[str, Any]] = {}
     for tol in ("0.06", "0.1"):
         tot = {"tp": 0, "fn": 0, "fp": 0, "flip": 0}
+        per_file = []
         for r in rows:
-            if r.get("failed"):
-                continue
             for k in tot:
                 tot[k] += r[key][tol][k]
-        m = derive_metrics(tot)
-        out[tol] = {**tot, **{k: round(v * 100, 3) for k, v in m.items()}}
+            per_file.append(derive_metrics(r[key][tol])["f1"])
+        m = {k: round(v * 100, 3) for k, v in derive_metrics(tot).items()}
+        out[tol] = {
+            **tot, **m,
+            "mean_file_f1": round(100.0 * sum(per_file) / len(per_file), 3) if per_file else 0.0,
+            "worst_file_f1": round(100.0 * min(per_file), 3) if per_file else 0.0,
+        }
     return out
+
+
+def _cohort(rows: List[Dict[str, Any]], *keys: str) -> Dict[str, Any]:
+    return {
+        "files": len(rows),
+        "failed": sum(1 for r in rows if r["failed"]),
+        **{k: _pool(rows, k) for k in keys},
+    }
+
+
+def _run_pool(fn, tasks: List[Tuple], jobs: int, cfg_dict: Dict[str, Any], chunksize: int = 1) -> List[Dict[str, Any]]:
+    with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(cfg_dict,)) as ex:
+        return [r for r in ex.map(fn, tasks, chunksize=chunksize) if r is not None]
+
+
+COHORT_TITLES = {
+    "manual": "Manual, all (includes training files)",
+    "manual_held_out": "Manual, held out",
+    "manual_unseen_source": "Manual, held out, unseen source",
+    "circor_unseen": "CirCor, unseen subjects",
+    "pascal": "PASCAL A+B",
+}
+
+
+def print_table(results: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
+    print(f"\n=== Benchmark Results (detector={results['detector']}) ===")
+    print(f"  {'':44s}{'files':>6s}{'pooled F1':>11s}{'file mean':>11s}{'worst':>8s}")
+    for cohort, title in COHORT_TITLES.items():
+        if cohort not in results:
+            continue
+        for sound in ("s1", "s2"):
+            # The manual S2 labels were never checked by hand, so they are saved but not shown.
+            if sound not in results[cohort] or (sound == "s2" and cohort.startswith("manual")):
+                continue
+            for tol, label in (("0.1", "@100ms"), ("0.06", "@60ms")):
+                m = results[cohort][sound][tol]
+                ref = ((base or {}).get(cohort) or {}).get(sound, {}).get(tol, {}).get("f1")
+                delta = f"   {m['f1'] - ref:+.3f} vs baseline" if ref is not None else ""
+                print(f"  {f'{title} {sound.upper()} {label}':44s}{results[cohort]['files']:6d}"
+                      f"{m['f1']:11.3f}{m['mean_file_f1']:11.3f}{m['worst_file_f1']:8.1f}{delta}")
+    failed = {k: v["failed"] for k, v in results.items() if isinstance(v, dict) and v.get("failed")}
+    defects = dict(results["manual"]["defects"])
+    flagged = defects.pop(KIND_PLAUSIBILITY, 0)
+    print(f"  Structural defects (manual): {defects or 'none'}")
+    print(f"  Recordings flagged by the BPM plausibility gate (manual): {flagged}")
+    print(f"  Failed analyses (scored as all missed): {failed or 'none'}")
 
 
 def run_suite(
@@ -175,96 +207,30 @@ def run_suite(
     cfg_dict = cfg.to_dict()
     results: Dict[str, Any] = {"detector": cfg.detector}
 
-    # 1. Manual corpus
-    pairs = collect_manual_pairs(MANUAL_ROOT)
-    held_out = manual_held_out_set([ann for _, ann in pairs])
-    m_tasks = [(str(w), str(a), a in held_out) for w, a in pairs]
-    t0 = time.perf_counter()
-    with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(cfg_dict,)) as ex:
-        m_rows = [r for r in ex.map(_eval_manual_one, m_tasks) if r is not None]
-    m_wall = time.perf_counter() - t0
+    every = manual_pairs(MANUAL_ROOT)
+    held_out, unseen = held_out_annotations(every), unseen_source_annotations(every)
+    # Longest first, so one long recording is not left running alone at the end.
+    pairs = sorted((p for p in every if not is_excluded(p[1])), key=lambda p: -p[0].stat().st_size)
+    rows = _run_pool(_eval_manual_one, [(str(w), str(a), a in held_out, a in unseen) for w, a in pairs], jobs, cfg_dict)
     defects: Dict[str, int] = {}
-    for r in m_rows:
-        if not r["failed"]:
-            for dk, dv in r["defects"].items():
-                defects[dk] = defects.get(dk, 0) + dv
-    held_rows = [r for r in m_rows if r["held_out"]]
-    results["manual"] = {
-        "wall_sec": round(m_wall, 1),
-        "files": sum(1 for r in m_rows if not r["failed"]),
-        "failed": sum(1 for r in m_rows if r["failed"]),
-        "s1": _pool(m_rows, "s1"),
-        "s2": _pool(m_rows, "s2"),
-        "defects": defects,
-    }
-    results["manual_held_out"] = {
-        "files": sum(1 for r in held_rows if not r["failed"]),
-        "failed": sum(1 for r in held_rows if r["failed"]),
-        "s1": _pool(held_rows, "s1"),
-        "s2": _pool(held_rows, "s2"),
-    }
+    for r in rows:
+        for kind, n in r["defects"].items():
+            defects[kind] = defects.get(kind, 0) + n
+    results["manual"] = {**_cohort(rows, "s1", "s2"), "defects": defects}
+    results["manual_held_out"] = _cohort([r for r in rows if r["held_out"]], "s1", "s2")
+    results["manual_unseen_source"] = _cohort([r for r in rows if r["unseen_source"]], "s1", "s2")
 
-    # 2. CirCor unseen subjects
     if include_circor and CIRCOR_TRAINING.is_dir():
         _, test_pairs = split_circor_recordings(CIRCOR_TRAINING)
-        c_tasks = [(str(w), str(t)) for w, t in test_pairs]
-        t0 = time.perf_counter()
-        with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(cfg_dict,)) as ex:
-            c_rows = [r for r in ex.map(_eval_circor_one, c_tasks, chunksize=4) if r is not None]
-        c_wall = time.perf_counter() - t0
-        results["circor_unseen"] = {
-            "wall_sec": round(c_wall, 1),
-            "files": sum(1 for r in c_rows if not r["failed"]),
-            "failed": sum(1 for r in c_rows if r["failed"]),
-            "s1": _pool(c_rows, "s1"),
-            "s2": _pool(c_rows, "s2"),
-        }
+        rows = _run_pool(_eval_circor_one, [(str(w), str(t)) for w, t in test_pairs], jobs, cfg_dict, 4)
+        results["circor_unseen"] = _cohort(rows, "s1", "s2")
 
-    # 3. PASCAL A+B
     if include_pascal and PASCAL_ROOT.is_dir():
-        p_tasks = [(g, str(p), s1) for g, p, s1 in load_pascal_tasks(PASCAL_ROOT)]
-        t0 = time.perf_counter()
-        with ProcessPoolExecutor(jobs, initializer=_init_worker, initargs=(cfg_dict,)) as ex:
-            p_rows = [r for r in ex.map(_eval_pascal_one, p_tasks, chunksize=4) if r is not None]
-        p_wall = time.perf_counter() - t0
-        results["pascal"] = {
-            "wall_sec": round(p_wall, 1),
-            "files": sum(1 for r in p_rows if not r["failed"]),
-            "failed": sum(1 for r in p_rows if r["failed"]),
-            "s1": _pool(p_rows, "s1"),
-        }
+        rows = _run_pool(_eval_pascal_one, [(g, str(p), s1) for g, p, s1 in load_pascal_tasks(PASCAL_ROOT)], jobs, cfg_dict, 4)
+        results["pascal"] = _cohort(rows, "s1")
 
-    # Print formatted comparison table
-    base = json.loads(baseline_path.read_text(encoding="utf-8")) if (baseline_path and baseline_path.is_file()) else None
-    print(f"\n=== Benchmark Results (detector={cfg.detector}) ===")
-    rows_tbl = [
-        ("Manual (107) S1 @100ms", results["manual"]["s1"]["0.1"]["f1"], base["manual"]["s1"]["0.1"]["f1"] if base else None),
-        ("Manual (107) S1 @60ms", results["manual"]["s1"]["0.06"]["f1"], base["manual"]["s1"]["0.06"]["f1"] if base else None),
-        ("Manual (107) S2 @100ms", results["manual"]["s2"]["0.1"]["f1"], base["manual"]["s2"]["0.1"]["f1"] if base else None),
-        ("Manual Held-Out S1 @100ms", results["manual_held_out"]["s1"]["0.1"]["f1"], None),
-        ("Manual Held-Out S1 @60ms", results["manual_held_out"]["s1"]["0.06"]["f1"], None),
-    ]
-    if "circor_unseen" in results:
-        rows_tbl.extend([
-            ("CirCor Unseen (862) S1 @100ms", results["circor_unseen"]["s1"]["0.1"]["f1"], base["circor_unseen"]["s1"]["0.1"]["f1"] if base else None),
-            ("CirCor Unseen (862) S1 @60ms", results["circor_unseen"]["s1"]["0.06"]["f1"], base["circor_unseen"]["s1"]["0.06"]["f1"] if base else None),
-            ("CirCor Unseen (862) S2 @100ms", results["circor_unseen"]["s2"]["0.1"]["f1"], base["circor_unseen"]["s2"]["0.1"]["f1"] if base else None),
-            ("CirCor Unseen (862) S2 @60ms", results["circor_unseen"]["s2"]["0.06"]["f1"], base["circor_unseen"]["s2"]["0.06"]["f1"] if base else None),
-        ])
-    if "pascal" in results:
-        rows_tbl.extend([
-            ("PASCAL A+B (105) S1 @100ms", results["pascal"]["s1"]["0.1"]["f1"], base["pascal"]["s1"]["0.1"]["f1"] if base else None),
-            ("PASCAL A+B (105) S1 @60ms", results["pascal"]["s1"]["0.06"]["f1"], base["pascal"]["s1"]["0.06"]["f1"] if base else None),
-        ])
-    for label, val, ref in rows_tbl:
-        if ref is not None:
-            pct = 100.0 * val / ref if ref > 0 else 0.0
-            print(f"  {label:32s}  {val:6.3f}%   (baseline {ref:6.3f}% -> {pct:6.2f}% of baseline)")
-        else:
-            print(f"  {label:32s}  {val:6.3f}%")
-    print(f"  Manual wall time : {results['manual']['wall_sec']}s  defects={results['manual']['defects']}")
-    if "circor_unseen" in results:
-        print(f"  CirCor wall time : {results['circor_unseen']['wall_sec']}s")
+    base = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path is not None else None
+    print_table(results, base)
     return results
 
 

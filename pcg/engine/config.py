@@ -110,6 +110,10 @@ class DecoderConfig:
     # S2 placement inside decoded S1 -> S1 cycles
     s2_search_min_sec: float = 0.065
     s2_search_max_sec: float = 0.45
+    # An S2 failing any of these within 50 ms of its predicted time is inaudible: a Lone S1 cycle.
+    s2_audible_min_prob: float = 0.10
+    s2_audible_floor_ratio: float = 1.5
+    s2_audible_s1_ratio: float = 0.02  # the noise floor can be zero in clean recordings
     s2_frame_prob_min: float = 0.45
     s2_snap_tolerance_sec: float = 0.045
     s2_min_before_next_s1_sec: float = 0.08
@@ -162,6 +166,11 @@ class MetricsConfig:
     recovery_phase_min_peak_bpm: float = 110.0
     hrv_window_size_beats: int = 40
     hrv_step_size_beats: int = 5
+    hrv_min_rr_sec: float = 0.27
+    hrv_max_rr_sec: float = 2.0
+    hrv_max_rr_deviation: float = 0.25  # from the local median RR; larger means a missed or extra beat
+    hrv_min_valid_fraction: float = 0.80
+    hrv_frequency_window_sec: float = 120.0
     enable_hrv_frequency_domain: bool = True
     hrv_global_min_duration_sec: float = 300.0
     contractility_average_window_sec: float = 1.0

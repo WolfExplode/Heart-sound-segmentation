@@ -130,7 +130,7 @@ def test_run_completion_refreshes_only_matching_workspace(app_setup, tmp_path, m
     view = ws.lanes["states"].plot.getViewBox().viewRange()[0]
     new = SimpleNamespace(
         channel="right", duration_sec=10,
-        states=SimpleNamespace(start=np.array([3.0]), end=np.array([3.1]), state=["S1"]),
+        states=SimpleNamespace(start=np.array([3.0]), end=np.array([3.1]), state=["S1"], source=[""]),
         summary={"bpm": {"start_bpm": 100, "min_bpm": 90, "max_bpm": 110}},
     )
     opened, updated = [], []

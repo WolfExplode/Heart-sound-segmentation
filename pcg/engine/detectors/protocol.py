@@ -1,7 +1,7 @@
 """Unified BeatDetector seam satisfied by LearnedDetector and HeuristicDetector."""
 from __future__ import annotations
 
-from typing import Optional, Protocol
+from typing import Protocol
 
 from ..types import ConditionedSignal, DetectionResult, ProposalSet
 
@@ -15,6 +15,4 @@ class BeatDetector(Protocol):
         self,
         signal: ConditionedSignal,
         proposals: ProposalSet,
-        *,
-        start_bpm_hint: Optional[float] = None,
     ) -> DetectionResult: ...

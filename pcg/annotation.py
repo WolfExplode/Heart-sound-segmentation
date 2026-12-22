@@ -25,6 +25,7 @@ KINDS = SOUNDS + REGIONS
 
 ORIGIN_ALGORITHM = "algorithm"
 ORIGIN_HAND = "hand"
+INFERRED_S2 = "nominal_s2"  # StateSpan.source of an S2 nobody heard
 
 FORMAT_VERSION = 1
 SUFFIX = ".annotation.json"
@@ -188,8 +189,18 @@ def flip_before(spans: Spans, t: float) -> Spans:
 
 def from_states(
     starts: Sequence[float], ends: Sequence[float], states: Sequence[str], origin: str = ORIGIN_ALGORITHM,
+    sources: Optional[Sequence[str]] = None,
 ) -> Spans:
-    return from_spans([(a, b, s, origin) for a, b, s in zip(starts, ends, states) if s in SOUNDS])
+    """Sound spans from an algorithm timeline.
+
+    With *sources*, an S2 placed only by expected timing is left out: nothing was heard there,
+    which an Annotation expresses as an S1 followed by another S1.
+    """
+    srcs = sources if sources is not None else [""] * len(states)
+    return from_spans([
+        (a, b, s, origin) for a, b, s, src in zip(starts, ends, states, srcs)
+        if s in SOUNDS and src != INFERRED_S2
+    ])
 
 
 def from_spans(rows: Iterable[Tuple[float, float, str, str]], clips: Optional[List[dict]] = None) -> Spans:

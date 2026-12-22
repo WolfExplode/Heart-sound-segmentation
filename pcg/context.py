@@ -39,7 +39,7 @@ def window_text(
     w(f"recording: {recording_path or a.recording_name}")
     w(f"fingerprint: {a.fingerprint}  channel: {a.channel}")
     w(f"detector: {a.algorithm_used}")
-    w(f"run settings: {a.run_settings}  start BPM hint: {a.start_bpm_hint}")
+    w(f"run settings: {a.run_settings}")
     w("analysis: " + ("STALE - " + "; ".join(a.stale_reasons) if a.stale_reasons else "current") + f"  (created {a.created})")
     gate = a.summary.get("gate") or {}
     if gate.get("failed"):

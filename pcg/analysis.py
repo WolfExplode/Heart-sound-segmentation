@@ -87,7 +87,6 @@ class Analysis:
     created: str
     params: Dict[str, Any]
     run_settings: Dict[str, Any]
-    start_bpm_hint: Optional[float]
     code_fingerprint: str
     algorithm_used: str
     algorithm_switch_reason: Optional[str]
@@ -258,7 +257,6 @@ def build(
     fingerprint: str,
     channel: str = audio.CHANNEL_MIXED,
     run_settings: Optional[Dict[str, Any]] = None,
-    start_bpm_hint: Optional[float] = None,
     config: Optional[EngineConfig] = None,
     progress: Optional[ProgressFn] = None,
 ) -> List[Analysis]:
@@ -280,7 +278,7 @@ def build(
             if progress:
                 progress(msg if _ch == audio.CHANNEL_MIXED else f"[{_ch}] {msg}")
 
-        res = run_analysis(signal_in, cfg, start_bpm_hint=start_bpm_hint, progress_callback=_prog)
+        res = run_analysis(signal_in, cfg, progress_callback=_prog)
         offset = audio.time_offset_sec(cfg.signal.analysis_start_sec, res.sample_rate)
         raw_spans = res.timeline.real_spans() if res.timeline is not None else []
         span_reasons = explain_timeline(res, cfg.timeline)
@@ -302,7 +300,6 @@ def build(
             created=_dt.datetime.now().isoformat(timespec="seconds"),
             params=_jsonable(cfg.to_dict()),
             run_settings=_jsonable(clean_run),
-            start_bpm_hint=start_bpm_hint,
             code_fingerprint=code_fp,
             algorithm_used=res.detector_used,
             algorithm_switch_reason=None,
@@ -351,7 +348,6 @@ def save(analysis: Analysis, path: os.PathLike | str) -> None:
                 "created": analysis.created,
                 "params": analysis.params,
                 "run_settings": analysis.run_settings,
-                "start_bpm_hint": analysis.start_bpm_hint,
                 "code_fingerprint": analysis.code_fingerprint,
                 "algorithm_used": analysis.algorithm_used,
                 "algorithm_switch_reason": analysis.algorithm_switch_reason,
@@ -425,7 +421,7 @@ def load(path: os.PathLike | str) -> Analysis:
     return Analysis(
         fingerprint=m["fingerprint"], channel=m["channel"], recording_name=m["recording_name"],
         created=m["created"], params=m["params"], run_settings=m["run_settings"],
-        start_bpm_hint=m["start_bpm_hint"], code_fingerprint=m["code_fingerprint"],
+        code_fingerprint=m["code_fingerprint"],
         algorithm_used=m["algorithm_used"], algorithm_switch_reason=m.get("algorithm_switch_reason"),
         sample_rate=m["sample_rate"], duration_sec=m["duration_sec"], time_offset_sec=m["time_offset_sec"],
         summary=m["summary"], peaks=peaks, states=states, traces=traces,

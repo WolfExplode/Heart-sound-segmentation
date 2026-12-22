@@ -7,27 +7,28 @@ consume the exact same pure-engine preprocessing with zero legacy CSV dependenci
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
-import re
 from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
 from benchmarking.datasets import CIRCOR_TRAINING, MANUAL_ROOT
-from benchmarking.run_benchmark import collect_manual_pairs
 from benchmarking.scoring import (
     Span,
     labeled_windows,
     load_circor_tsv,
-    manual_held_out_set,
     s1_centers,
     s2_centers,
     split_circor_recordings,
 )
+from benchmarking.split import held_out_annotations, load_split, manual_pairs, source_group
 from pcg import annotation, audio
+from pcg.engine import proposals, signal
 from pcg.engine.config import DEFAULT_CONFIG
 from pcg.engine.proposals import extract_envelope_peaks
 from pcg.engine.signal import condition_signal
@@ -35,18 +36,6 @@ from pcg.engine.signal import condition_signal
 CACHE_DIR = Path("outputs/train_cache")
 IGNORE = -1
 FRAME_LABELS = {"S1": 1, "S2": 2, "systole": 0, "diastole": 0}
-
-
-def manual_source_group(name: str) -> str:
-    """Group Manual recordings likely sharing an uploader/subject into one CV fold."""
-    handle = re.search(r"@([A-Za-z0-9_]+)", name)
-    if handle:
-        return "@" + handle.group(1).lower()
-    if "remileith" in name.lower():
-        return "remileith"
-    if re.match(r"(\[rest\] )?#\d+ ", name):
-        return "numbered-series"
-    return name
 
 
 def circor_subject_group(name: str) -> str:
@@ -65,16 +54,28 @@ def spans_to_frame_labels(
     return y
 
 
-def _cache_key(source: str, wav_path: Path) -> str:
-    h = hashlib.sha1(f"{source}:{wav_path.name}:{wav_path.stat().st_size}".encode("utf-8")).hexdigest()[:16]
-    return f"{source}_{h}"
+@lru_cache(maxsize=1)
+def _preprocessing_version() -> str:
+    """Hash of the settings and code that turn audio into cached arrays."""
+    h = hashlib.sha1(json.dumps(DEFAULT_CONFIG.to_dict(), sort_keys=True).encode("utf-8"))
+    for module in (signal, proposals):
+        h.update(Path(module.__file__).read_bytes())
+    return h.hexdigest()
+
+
+def _cache_key(source: str, wav_path: Path, label_path: Path) -> str:
+    """Changes with the audio file, its labels, or the preprocessing, so stale entries are never reused."""
+    st = wav_path.stat()
+    h = hashlib.sha1(f"{source}:{wav_path.name}:{st.st_size}:{st.st_mtime_ns}:{_preprocessing_version()}:".encode("utf-8"))
+    h.update(label_path.read_bytes())
+    return f"{source}_{h.hexdigest()[:16]}"
 
 
 def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
     source, wav_s, label_s, cache_dir_s = task
     wav_path, label_path = Path(wav_s), Path(label_s)
     cache_dir = Path(cache_dir_s)
-    key = _cache_key(source, wav_path)
+    key = _cache_key(source, wav_path, label_path)
     npz_path = cache_dir / "signals" / f"{key}.npz"
 
     if source == "manual":
@@ -85,7 +86,7 @@ def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
         manual_origin = np.asarray([s.origin == annotation.ORIGIN_HAND for s in ann.spans if s.kind in annotation.SOUNDS], dtype=bool)
         sound_centers = np.asarray([s.center for s in ann.spans if s.kind in annotation.SOUNDS], dtype=np.float64)
         windows = np.asarray(labeled_windows([(a, b, k) for a, b, k in derived if k != annotation.NOISY]), dtype=np.float64)
-        group = manual_source_group(wav_path.name)
+        group = source_group(wav_path.name)
     else:
         derived = load_circor_tsv(label_path)
         gt_s1 = np.asarray(s1_centers(derived), dtype=np.float64)
@@ -143,16 +144,21 @@ def prepare_training_cache(
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Prepare cached conditioned signals for training recordings and held-out manual test files.
 
-    Strictly excludes both the 25% held-out Manual split and all 862 CirCor unseen-subject
+    Strictly excludes both the held-out Manual recordings (``benchmarking/manual_split.json``) and all 862 CirCor unseen-subject
     test recordings from the returned ``train_records`` list.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
-    manual_pairs = collect_manual_pairs(MANUAL_ROOT)
-    reserved = manual_held_out_set([ann for _, ann in manual_pairs])
+    pairs = manual_pairs(MANUAL_ROOT)
+    reserved = held_out_annotations(pairs)
+    split = load_split()
+    unlisted = sum(annotation.load(ann).fingerprint not in split["train"] + split["held_out"] for _, ann in pairs)
+    if unlisted:
+        print(f"{unlisted} annotated recording(s) not in manual_split.json are left out of training; "
+              "run `python -m benchmarking.split --assign-new` to use them.", flush=True)
 
     train_tasks: List[Tuple[str, str, str, str]] = []
     held_tasks: List[Tuple[str, str, str, str]] = []
-    for wav, ann in manual_pairs:
+    for wav, ann in pairs:
         task = ("manual", str(wav), str(ann), str(cache_dir))
         if ann in reserved:
             held_tasks.append(task)

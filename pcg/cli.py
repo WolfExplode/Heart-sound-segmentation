@@ -47,7 +47,7 @@ def cmd_analyze(args) -> int:
         print("no audio files found", file=sys.stderr)
         return 1
     settings = batch.RunSettings(channel=args.channel, jobs=args.jobs)
-    jobs = [batch.Job(str(p), args.bpm, args.start) for p in paths]
+    jobs = [batch.Job(str(p), args.start) for p in paths]
 
     def on_progress(path: str, msg: str) -> None:
         if args.progress_json:
@@ -88,7 +88,7 @@ def cmd_inspect(args) -> int:
     found = annotation.find_for_recording(args.recording, a.fingerprint)
     if found:
         ann = annotation.load(found)
-        algo = annotation.from_states(a.states.start, a.states.end, a.states.state)
+        algo = annotation.from_states(a.states.start, a.states.end, a.states.state, sources=a.states.source)
         dis = annotation.disagreements(ann.spans, algo)
     traces = args.traces.split(",") if args.traces else None
     sys.stdout.write(context.window_text(
@@ -108,7 +108,7 @@ def cmd_reanalyze_range(args) -> int:
     try:
         result = run_range(
             args.recording, args.t_from, args.t_to,
-            channel=args.channel, context_sec=args.context, bpm_hint=args.bpm, progress=progress,
+            channel=args.channel, context_sec=args.context, progress=progress,
         )
     except Exception as exc:
         if args.progress_json:
@@ -193,7 +193,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("paths", nargs="+")
     p.add_argument("--channel", choices=audio.CHANNEL_MODES, default=audio.CHANNEL_MIXED)
     p.add_argument("--start", type=float, default=0.0)
-    p.add_argument("--bpm", type=float, default=None)
     p.add_argument("-j", "--jobs", type=int, default=1)
     p.add_argument("--rename", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -206,7 +205,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", dest="t_to", type=float, required=True)
     p.add_argument("--channel", choices=("mixed", "left", "right"), default="mixed")
     p.add_argument("--context", type=float, default=15.0)
-    p.add_argument("--bpm", type=float)
     p.add_argument("--progress-json", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_reanalyze_range)
 

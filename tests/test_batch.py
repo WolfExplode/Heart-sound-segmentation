@@ -1,30 +1,8 @@
 """pcg.batch: filename BPM tags, BPM rename, input collection, run settings."""
-import os
-
 import numpy as np
 import soundfile as sf
 
 from pcg import analysis, annotation, batch
-
-# --- start BPM from the filename ------------------------------------------------
-
-def test_start_bpm_patterns():
-    assert batch.start_bpm_from_filename("clip [120,60-150bpm].wav") == 120.0
-    assert batch.start_bpm_from_filename("clip 90to132bpm.wav") == 90.0
-    assert batch.start_bpm_from_filename("clip 150bpm.wav") == 150.0
-    assert batch.start_bpm_from_filename("clip 150BPM.wav") == 150.0
-    assert batch.start_bpm_from_filename("clip.wav") is None
-
-
-def test_start_bpm_rightmost_and_priority():
-    assert batch.start_bpm_from_filename("a [100,50-140bpm] b [200,80-220bpm].wav") == 200.0
-    assert batch.start_bpm_from_filename("clip [120,60-150bpm] extra 999bpm.wav") == 120.0
-    assert batch.start_bpm_from_filename("clip 90to132bpm extra 999bpm.wav") == 90.0
-
-
-def test_start_bpm_uses_basename_only():
-    assert batch.start_bpm_from_filename(os.path.join("150bpm_folder", "clip.wav")) is None
-
 
 # --- tags ------------------------------------------------------------------------
 

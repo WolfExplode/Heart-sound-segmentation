@@ -82,6 +82,14 @@ class StateTimeline:
         })
         return np.asarray(beats, dtype=np.int64)
 
+    def repaired_s1_beats(self) -> np.ndarray:
+        """The subset of ``s1_beats`` interpolated by noise repair rather than measured."""
+        return np.asarray(sorted({
+            int(s.s1) if s.s1 is not None else int(round(s.center))
+            for s in self.spans
+            if s.state == "S1" and s.source == "noise_repaired"
+        }), dtype=np.int64)
+
     def sound_centers_sec(self, state: str) -> np.ndarray:
         """Midpoint times (seconds) of every span with ``span.state == state``."""
         sr = float(self.sample_rate)

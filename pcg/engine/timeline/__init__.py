@@ -1,4 +1,4 @@
-"""Canonical StateTimeline partition and policy-driven Pass 3 builder."""
+"""Canonical StateTimeline partition and policy-driven builder."""
 from .bounds import find_transient_bounds, paint_cycle_boundaries, resolve_boundary_overlap
 from .builder import TimelineResult, build_state_timeline
 from .model import StateTimeline, clamp_spans, make_sequential_spans

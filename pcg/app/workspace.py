@@ -110,8 +110,8 @@ _FILTERED_EVENTS = frozenset({
 })
 
 
-def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> Tuple[bool, Optional[float]]:
-    """Ask the user for an optional BPM hint before re-labeling ``[a, b]``."""
+def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> bool:
+    """Ask the user to confirm before re-labeling ``[a, b]``."""
     dialog = QtWidgets.QDialog(parent)
     dialog.setWindowTitle("Re-label selection")
     layout = QtWidgets.QVBoxLayout(dialog)
@@ -121,14 +121,6 @@ def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> Tuple[
         "Replaces Annotation labels only inside the selection.\n"
         "Undo with Ctrl+Z; save with Ctrl+S."
     ))
-    form = QtWidgets.QFormLayout()
-    bpm = QtWidgets.QDoubleSpinBox()
-    bpm.setRange(0, 300)
-    bpm.setDecimals(1)
-    bpm.setSpecialValueText("Auto")
-    bpm.setToolTip("Auto estimates rhythm from the audio. A hint can help resolve half/double BPM.")
-    form.addRow("BPM hint", bpm)
-    layout.addLayout(form)
     buttons = QtWidgets.QDialogButtonBox(
         QtWidgets.QDialogButtonBox.StandardButton.Ok | QtWidgets.QDialogButtonBox.StandardButton.Cancel
     )
@@ -136,9 +128,7 @@ def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> Tuple[
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
-    if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
-        return False, None
-    return True, (bpm.value() or None)
+    return dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
 
 
 class Workspace(QtWidgets.QWidget):
@@ -645,7 +635,8 @@ class Workspace(QtWidgets.QWidget):
         view = self.lanes["states"].plot.getViewBox().viewRange()[0] if keep_view else None
         self.analysis = self.library.open(analysis_path)
         self.algo_spans = an.from_states(
-            self.analysis.states.start, self.analysis.states.end, self.analysis.states.state
+            self.analysis.states.start, self.analysis.states.end, self.analysis.states.state,
+            sources=self.analysis.states.source,
         )
         if self.doc is None:
             self._open_annotation_for_recording()
@@ -1255,7 +1246,7 @@ class Workspace(QtWidgets.QWidget):
         if not self.path or self.worker.running or self.range_worker.running:
             return
         if self._identifying:
-            self._rerun_after_open = True  # the saved Analysis (channel, start, BPM hint) is not known yet
+            self._rerun_after_open = True  # the saved Analysis (channel, start) is not known yet
             return
         a = self.analysis
         rs = a.run_settings if a else {}
@@ -1263,7 +1254,6 @@ class Workspace(QtWidgets.QWidget):
             self.path, str(self.library.root),
             channel=a.channel if a else pcg_audio.CHANNEL_MIXED,
             start_sec=float(rs.get("analysis_start_sec", 0.0)),
-            bpm_hint=a.start_bpm_hint if a else None,
         )
         self.progress_label.setText("Analyzing…")
         self.cancel_btn.show()
@@ -1285,17 +1275,12 @@ class Workspace(QtWidgets.QWidget):
         if b - a < 0.001:
             self.status.setText("Select a range inside the recording.")
             return
-        accepted, hint = _prompt_range_rerun(self, a, b)
-        if not accepted:
-            return
-        if hint is not None and hint < 20:
-            self.status.setText("BPM hint must be between 20 and 300, or Auto.")
+        if not _prompt_range_rerun(self, a, b):
             return
         self._range_target = PendingRangeEdit.capture(self.path, self.doc, a, b)
         self.range_worker.start_range(
             self.path, a, b,
             channel=self.analysis.channel if self.analysis else pcg_audio.CHANNEL_MIXED,
-            bpm_hint=hint,
         )
         self.progress_label.setText("Re-analyzing selection…")
         self.cancel_btn.show()

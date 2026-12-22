@@ -11,6 +11,10 @@ from . import theme
 HRV_LABELS = {
     "avg_bpm": "Mean BPM", "min_bpm": "Min BPM", "max_bpm": "Max BPM", "avg_rmssdc": "RMSSDc",
     "avg_sdnn": "SDNN", "avg_lf_power": "LF power", "avg_hf_power": "HF power", "avg_lf_hf_ratio": "LF/HF",
+    "valid_interval_pct": "Clean beat intervals (%)",
+    "global_vlf_power": "VLF power (5 min)", "global_lf_power": "LF power (5 min)",
+    "global_hf_power": "HF power (5 min)", "global_total_power": "Total power (5 min)",
+    "global_lf_hf_ratio": "LF/HF (5 min)",
 }
 RUN_SETTING_LABELS = {"analysis_start_sec": "Skipped start (s)"}
 
@@ -47,7 +51,6 @@ def summary_html(a: Analysis, path: str) -> str:
         ("Plausibility gate", gate_text, False),
         ("Channel", a.channel.capitalize(), False),
         ("Start BPM", f"{bpm['start_bpm']:.1f}" if bpm else "—", True),
-        ("Start BPM hint", f"{a.start_bpm_hint:g}" if a.start_bpm_hint else "—", True),
     ]
     run_rows += [(RUN_SETTING_LABELS.get(k, k.replace("_", " ").capitalize()),
                   ("On" if v else "Off") if isinstance(v, bool) else f"{v:g}" if isinstance(v, float) else str(v),

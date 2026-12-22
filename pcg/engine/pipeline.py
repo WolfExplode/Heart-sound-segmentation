@@ -4,7 +4,7 @@ Stage flow (strict DAG, zero side-effect mutation of earlier stage outputs):
   1. condition_signal(AudioSignal, cfg.signal)          -> ConditionedSignal
   2. predict_frames(signal.spectrogram, frame_weights)  -> Optional[frame_probs]
   3. build_proposals(signal, frame_probs, cfg.proposals)-> ProposalSet
-  4. detector.detect(signal, proposals, start_bpm_hint) -> DetectionResult
+  4. detector.detect(signal, proposals)                 -> DetectionResult
   5. build_state_timeline(signal, detection, cfg.timeline) -> Optional[TimelineResult]
   6. calculate_metrics(final_s1, ...) + check_bpm_plausibility + find_defects
 """
@@ -146,11 +146,9 @@ class Pipeline:
         signal: ConditionedSignal,
         proposals: ProposalSet,
         cfg: EngineConfig = DEFAULT_CONFIG,
-        *,
-        start_bpm_hint: Optional[float] = None,
     ) -> DetectionResult:
         det = _resolve_detector(cfg, self.models, self.detector)
-        return det.detect(signal, proposals, start_bpm_hint=start_bpm_hint)
+        return det.detect(signal, proposals)
 
     def run_timeline(
         self,
@@ -165,7 +163,6 @@ class Pipeline:
         audio: AudioSignal,
         config: Optional[Union[EngineConfig, Dict[str, Any]]] = None,
         *,
-        start_bpm_hint: Optional[float] = None,
         progress_callback: Optional[Callable[[str], None]] = None,
         on_stage: Optional[StageCallback] = None,
     ) -> EngineResult:
@@ -197,7 +194,7 @@ class Pipeline:
         _emit(STAGE_PROPOSALS, proposals)
 
         _ui("Detecting S1 & S2 cardiac cycles...")
-        detection = self.run_detection(signal, proposals, cfg, start_bpm_hint=start_bpm_hint)
+        detection = self.run_detection(signal, proposals, cfg)
         _emit(STAGE_DETECTED, detection)
 
         _ui("Building canonical state timeline...")
@@ -211,7 +208,10 @@ class Pipeline:
         if len(final_s1) < 2:
             quality = QualityReport(failed=True, reasons=("fewer than 2 S1 peaks detected",))
         else:
-            metrics = calculate_metrics(final_s1, signal.sample_rate, signal.duration_sec, cfg.metrics)
+            metrics = calculate_metrics(
+                final_s1, signal.sample_rate, signal.duration_sec, cfg.metrics,
+                repaired_s1=timeline_result.timeline.repaired_s1_beats() if timeline_result is not None else None,
+            )
             quality = check_bpm_plausibility(
                 metrics.bpm_times_raw if metrics is not None else np.empty(0),
                 metrics.instant_bpm_raw if metrics is not None else np.empty(0),
@@ -240,7 +240,6 @@ def run_analysis(
     audio: AudioSignal,
     config: Optional[Union[EngineConfig, Dict[str, Any]]] = None,
     *,
-    start_bpm_hint: Optional[float] = None,
     progress_callback: Optional[Callable[[str], None]] = None,
     on_stage: Optional[StageCallback] = None,
     models: Optional[ModelBundle] = None,
@@ -250,7 +249,6 @@ def run_analysis(
     return Pipeline(models=models, detector=detector).run(
         audio,
         config,
-        start_bpm_hint=start_bpm_hint,
         progress_callback=progress_callback,
         on_stage=on_stage,
     )

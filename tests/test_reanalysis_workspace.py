@@ -188,12 +188,12 @@ def test_switching_annotation_discards_inflight_result(pending_workspace):
     assert workspace.doc.spans == ()
 
 
-def test_dialog_routes_channel_and_hint(workspace, monkeypatch):
+def test_dialog_routes_channel(workspace, monkeypatch):
     requests = []
 
     def accept(dialog):
         assert dialog.findChild(QtWidgets.QComboBox) is None
-        dialog.findChild(QtWidgets.QDoubleSpinBox).setValue(100)
+        assert dialog.findChild(QtWidgets.QDoubleSpinBox) is None
         return QtWidgets.QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(QtWidgets.QDialog, "exec", accept)
@@ -201,7 +201,7 @@ def test_dialog_routes_channel_and_hint(workspace, monkeypatch):
                         lambda *args, **kwargs: requests.append((args, kwargs)))
     workspace.rerun_selection()
     assert requests[0][0] == (workspace.path, 1, 2)
-    assert requests[0][1] == {"channel": "mixed", "bpm_hint": 100}
+    assert requests[0][1] == {"channel": "mixed"}
     assert not workspace.rerun_btn.isEnabled()
     assert not workspace.range_btn.isEnabled()
 
@@ -220,7 +220,7 @@ def test_worker_runs_cli_in_fresh_process(workspace, tmp_path):
     # Isolate protocol verification from the workspace's result application.
     worker.range_finished.disconnect(workspace._on_range_finished)
     spy = QtTest.QSignalSpy(worker.range_finished)
-    worker.start_range(str(path), 6, 8, channel="mixed", bpm_hint=80)
+    worker.start_range(str(path), 6, 8, channel="mixed")
     assert spy.wait(30000), "selected-range worker did not finish"
     result, error = spy.at(0)
     assert error == ""
@@ -326,7 +326,7 @@ def test_rerun_during_first_open_waits_for_the_saved_analysis_settings(workspace
     release = threading.Event()
     real_fingerprint = analysis.audio.fingerprint
     monkeypatch.setattr(analysis.audio, "fingerprint", lambda p: (release.wait(5), real_fingerprint(p))[1])
-    saved = SimpleNamespace(channel="left", run_settings={"analysis_start_sec": 2.0}, start_bpm_hint=88.0)
+    saved = SimpleNamespace(channel="left", run_settings={"analysis_start_sec": 2.0})
     monkeypatch.setattr(ws.library, "latest", lambda fp: "saved.analysis.zip")
     monkeypatch.setattr(ws, "_load_analysis", lambda path, keep_view: setattr(ws, "analysis", saved))
     monkeypatch.setattr(ws, "_load_audio", lambda: None)
@@ -338,4 +338,4 @@ def test_rerun_during_first_open_waits_for_the_saved_analysis_settings(workspace
     assert starts == []
     release.set()
     assert _wait_until(lambda: bool(starts))
-    assert starts == [{"channel": "left", "start_sec": 2.0, "bpm_hint": 88.0}]
+    assert starts == [{"channel": "left", "start_sec": 2.0}]

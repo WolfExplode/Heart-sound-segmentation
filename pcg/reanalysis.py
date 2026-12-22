@@ -49,15 +49,12 @@ def run_range(
     *,
     channel: str = audio.CHANNEL_MIXED,
     context_sec: float = DEFAULT_CONTEXT_SEC,
-    bpm_hint: Optional[float] = None,
     progress: Optional[Callable[[str], None]] = None,
 ) -> RangeResult:
     if not np.isfinite([start, end, context_sec]).all() or not 0 <= start < end or context_sec < 0:
         raise ValueError("selection needs finite 0 <= start < end and nonnegative context")
     if channel not in (audio.CHANNEL_MIXED, audio.CHANNEL_LEFT, audio.CHANNEL_RIGHT):
         raise ValueError("choose one channel for a selected-range rerun")
-    if bpm_hint is not None and (not np.isfinite(bpm_hint) or not 20 <= bpm_hint <= 300):
-        raise ValueError("BPM hint must be between 20 and 300")
 
     if progress:
         progress("Loading selection and surrounding audio...")
@@ -70,13 +67,14 @@ def run_range(
     cfg = analysis.current_config()
     cfg = replace(cfg, signal=replace(cfg.signal, analysis_start_sec=0.0))
     sig = AudioSignal(raw_audio.channel(channel), raw_audio.sample_rate)
-    res = run_analysis(sig, cfg, start_bpm_hint=bpm_hint, progress_callback=progress)
+    res = run_analysis(sig, cfg, progress_callback=progress)
     sr = float(res.sample_rate)
     tl_spans = res.timeline.real_spans() if res.timeline is not None else []
     sounds = an.from_states(
         [s.start / sr + offset for s in tl_spans],
         [s.end / sr + offset for s in tl_spans],
         [s.state for s in tl_spans],
+        sources=[s.source for s in tl_spans],
     )
     spans = an.clip_sounds(sounds, start, end)
     if not spans:

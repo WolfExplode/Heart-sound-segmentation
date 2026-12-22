@@ -31,11 +31,7 @@ class RunSettings:
 @dataclass
 class Job:
     path: str
-    start_bpm_hint: Optional[float] = None
     start_sec: float = 0.0
-
-    def hint(self) -> Optional[float]:
-        return self.start_bpm_hint if self.start_bpm_hint is not None else start_bpm_from_filename(self.path)
 
 
 @dataclass
@@ -64,15 +60,6 @@ _TAG_TAIL_RE = re.compile(
 )
 _MAX_BASENAME_LEN = 255
 _MAX_FULL_PATH_LEN = 260
-
-
-def start_bpm_from_filename(path: os.PathLike | str) -> Optional[float]:
-    base = os.path.basename(str(path))
-    for pattern in (r"(\d+)\s*,\s*\d+\s*-\s*\d+\s*bpm", r"(\d+)\s*to\s*\d+\s*bpm", r"(\d+)\s*bpm"):
-        matches = list(re.finditer(pattern, base, flags=re.IGNORECASE))
-        if matches:
-            return float(matches[-1].group(1))
-    return None
 
 
 def strip_bpm_tags(stem: str) -> str:
@@ -146,7 +133,7 @@ def analyze(
         lib = analysis.Library(library_root)
         built = analysis.build(
             job.path, fingerprint=fingerprint, channel=settings.channel,
-            run_settings=settings.engine_settings(job.start_sec), start_bpm_hint=job.hint(),
+            run_settings=settings.engine_settings(job.start_sec),
             progress=progress,
         )
         res = JobResult(job.path, True)

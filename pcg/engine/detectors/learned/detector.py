@@ -41,10 +41,7 @@ class LearnedDetector:
         self,
         signal: ConditionedSignal,
         proposals: ProposalSet,
-        *,
-        start_bpm_hint: Optional[float] = None,
     ) -> DetectionResult:
-        del start_bpm_hint  # Learned detector estimates rhythm purely from acoustic & sequence evidence
         peaks = proposals.candidates
         sr = signal.sample_rate
         if len(peaks) < 2:
