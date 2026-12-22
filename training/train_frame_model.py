@@ -1,8 +1,8 @@
-"""Train the dilated 1-D FrameNet on GPU (PyTorch) and export schema-validated NumPy weights.
+"""Train the 1-D U-Net FrameNet on GPU (PyTorch) and export schema-validated NumPy weights.
 
 Uses canonical ``.annotation.json`` Manual recordings (75% train split) + CirCor training
 split (1,000 recordings, patient-disjoint from the CirCor unseen test recordings) + the EPHNOGRAM
-development people (labels from their ECG).
+development people (labels from their ECG) + PhysioNet 2016 sets B, D and E.
 Produces:
   - ``pcg/engine/models/frame_model.npz`` (final model trained on all training folds)
   - ``outputs/train_cache/frame_oof.npz`` (4-fold source/subject-grouped OOF predictions)
@@ -20,8 +20,9 @@ import torch
 from torch import nn
 
 from pcg.engine.config import DEFAULT_CONFIG
-from pcg.engine.models import CLASSES, FRAME_MODEL_PATH, predict_frames
-from pcg.engine.models.bundle import FRAME_SCHEMA_VERSION, validate_frame_weights
+from pcg.engine.models import CLASSES, FRAME_MODEL_PATH, class_probabilities, predict_frames
+from pcg.engine.models.bundle import FRAME_DEPTH, FRAME_SCHEMA_VERSION, validate_frame_weights
+from pcg.engine.models.frame_cnn import FRAMES_PER_STEP, STATES, STRIDE
 from pcg.engine.proposals import frame_s1_peak_frames
 from training.datasets import (
     CACHE_DIR,
@@ -30,31 +31,66 @@ from training.datasets import (
     prepare_training_cache,
 )
 
-# Sees about 1.6 s to each side, so a beat hidden by noise can be read from its neighbours.
-DILATIONS = (1, 2, 4, 8, 16, 32, 64, 1, 2, 4, 8, 16)
+WIDTH = 32
+CROP = 1024  # 10 ms frames per training crop
 # Share of the training crops drawn from each source.
-SOURCE_SHARES = {"manual": 0.45, "circor": 0.25, "ephnogram": 0.30}
+SOURCE_SHARES = {"manual": 0.25, "circor": 0.20, "ephnogram": 0.25, "physionet": 0.30}
+STATE_WEIGHTS = (2.0, 1.0, 2.0, 1.0)  # STATES order
+
+
+def cycle_state_labels(y: np.ndarray) -> np.ndarray:
+    """``STATES`` labels from ``CLASSES`` labels: the gaps after S1 are systole, those after S2 diastole.
+
+    A gap whose two neighbours disagree (a sound is missing), or that has none, is ignored.
+    """
+    out = np.full(len(y), IGNORE, dtype=np.int64)
+    edges = np.concatenate([[0], np.flatnonzero(np.diff(y)) + 1, [len(y)]])
+    kinds = [int(y[a]) if b > a else IGNORE for a, b in zip(edges, edges[1:])]
+    sounds = {CLASSES.index("S1"): STATES.index("S1"), CLASSES.index("S2"): STATES.index("S2")}
+    systole, diastole = STATES.index("systole"), STATES.index("diastole")
+    for i, (a, b, kind) in enumerate(zip(edges, edges[1:], kinds)):
+        if kind in sounds:
+            out[a:b] = sounds[kind]
+        elif kind == CLASSES.index("other"):
+            before = sounds.get(kinds[i - 1]) if i else None
+            after = sounds.get(kinds[i + 1]) if i + 1 < len(kinds) else None
+            guesses = {systole if before == sounds[1] else diastole} if before is not None else set()
+            if after is not None:
+                guesses.add(diastole if after == sounds[1] else systole)
+            if len(guesses) == 1:
+                out[a:b] = guesses.pop()
+    return out
+
+
+def _block(n_in: int, n_out: int, dropout: float = 0.3) -> nn.Sequential:
+    return nn.Sequential(
+        nn.Conv1d(n_in, n_out, 3, padding=1), nn.BatchNorm1d(n_out), nn.ReLU(), nn.Dropout(dropout),
+        nn.Conv1d(n_out, n_out, 3, padding=1), nn.BatchNorm1d(n_out), nn.ReLU(),
+    )
 
 
 class FrameNet(nn.Module):
-    """Dilated residual 1-D ConvNet over 100 Hz log-power spectrograms."""
+    """1-D U-Net over 100 Hz log-power spectrograms (after Renna et al. 2019 and Jang et al. 2024)."""
 
-    def __init__(self, n_in: int, width: int = 48, dilations: Sequence[int] = DILATIONS, dropout: float = 0.1):
+    def __init__(self, n_in: int, width: int = WIDTH):
         super().__init__()
-        self.dilations = tuple(dilations)
-        self.inp = nn.Conv1d(n_in, width, 5, padding=2)
-        self.blocks = nn.ModuleList(nn.Conv1d(width, width, 3, padding=d, dilation=d) for d in self.dilations)
-        self.projs = nn.ModuleList(nn.Conv1d(width, width, 1) for _ in self.dilations)
-        self.drop = nn.Dropout(dropout)
-        self.out = nn.Conv1d(width, len(CLASSES), 1)
+        ch = [width * 2**i for i in range(FRAME_DEPTH + 1)]
+        self.down = nn.ModuleList(_block(a, b) for a, b in zip([n_in] + ch, ch))
+        self.up = nn.ModuleList(_block(ch[i] + ch[i + 1], ch[i]) for i in range(FRAME_DEPTH))
+        self.out = nn.Conv1d(width, len(STATES), 1)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:  # (B, F, T)
-        x = torch.relu(self.inp(x))
-        for conv, proj in zip(self.blocks, self.projs):
-            x = x + proj(self.drop(torch.relu(conv(x))))
-        return self.out(x)
+    def forward(self, x: torch.Tensor) -> torch.Tensor:  # (B, F, T), T a multiple of STRIDE
+        x = nn.functional.avg_pool1d(x, FRAMES_PER_STEP)
+        skips = []
+        for level, block in enumerate(self.down):
+            x = block(nn.functional.max_pool1d(x, 2) if level else x)
+            skips.append(x)
+        for level in reversed(range(FRAME_DEPTH)):
+            x = self.up[level](torch.cat([x.repeat_interleave(2, dim=2), skips[level]], dim=1))
+        return nn.functional.interpolate(self.out(x), scale_factor=FRAMES_PER_STEP, mode="linear", align_corners=False)
 
     def export_weights(self) -> Dict[str, np.ndarray]:
+        """NumPy weights with each batch norm merged into the convolution before it."""
         def _arr(t: torch.Tensor) -> np.ndarray:
             return t.detach().cpu().numpy().astype(np.float32)
 
@@ -63,15 +99,15 @@ class FrameNet(nn.Module):
             "schema_version": np.int32(FRAME_SCHEMA_VERSION),
             "frame_rate": np.int32(sig_cfg.frame_rate),
             "band_hz": np.asarray([sig_cfg.spectrogram_low_hz, sig_cfg.spectrogram_high_hz], dtype=np.float32),
-            "in_w": _arr(self.inp.weight),
-            "in_b": _arr(self.inp.bias),
             "out_w": _arr(self.out.weight),
             "out_b": _arr(self.out.bias),
-            "dilations": np.asarray(self.dilations, dtype=np.int32),
         }
-        for i, (conv, proj) in enumerate(zip(self.blocks, self.projs)):
-            w[f"b{i}_w"], w[f"b{i}_b"] = _arr(conv.weight), _arr(conv.bias)
-            w[f"b{i}_p"], w[f"b{i}_pb"] = _arr(proj.weight), _arr(proj.bias)
+        for kind, blocks in (("down", self.down), ("up", self.up)):
+            for level, block in enumerate(blocks):
+                for i, (conv, norm) in enumerate(((block[0], block[1]), (block[4], block[5]))):
+                    gain = norm.weight / torch.sqrt(norm.running_var + norm.eps)
+                    w[f"{kind}{level}_w{i}"] = _arr(conv.weight * gain[:, None, None])
+                    w[f"{kind}{level}_b{i}"] = _arr((conv.bias - norm.running_mean) * gain + norm.bias)
         return validate_frame_weights(w)
 
 
@@ -115,7 +151,7 @@ def _load_arrays(meta: Sequence[Dict]) -> List[Dict]:
     for m in meta:
         with np.load(m["npz"]) as d:
             x = d["spectrogram"].astype(np.float32)
-            y = d["y_frames"].astype(np.int64)
+            y = cycle_state_labels(d["y_frames"].astype(np.int64))
             gt_s1 = d["gt_s1"].astype(np.float64)
             windows = d["windows"].astype(np.float64)
         loaded.append({
@@ -135,18 +171,17 @@ def train_one(
     seed: int,
     device: str,
     *,
-    width: int = 48,
-    crop: int = 1000,
-    batch: int = 32,
+    width: int = WIDTH,
+    crop: int = CROP,
+    batch: int = 48,
     shares: Dict[str, float] = SOURCE_SHARES,
-    dilations: Sequence[int] = DILATIONS,
 ) -> FrameNet:
     torch.manual_seed(seed)
     n_in = records[0]["x"].shape[1]
-    net = FrameNet(n_in, width=width, dilations=dilations).to(device)
-    opt = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=steps, pct_start=0.1)
-    class_weight = torch.tensor([1.0, 2.0, 2.0], device=device)
+    net = FrameNet(n_in, width=width).to(device)
+    opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-2)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps, pct_start=0.1)
+    class_weight = torch.tensor(STATE_WEIGHTS, device=device)
     sampler = _CropSampler(records, seed, shares)
 
     use_cuda = torch.device(device).type == "cuda"
@@ -172,7 +207,9 @@ def train_one(
         if use_cuda:
             events[slot] = torch.cuda.Event()
             events[slot].record()
-        loss = nn.functional.cross_entropy(net(xg), yg, weight=class_weight, ignore_index=IGNORE)
+        with torch.autocast("cuda", torch.bfloat16, enabled=use_cuda):
+            logits = net(xg)
+        loss = nn.functional.cross_entropy(logits.float(), yg, weight=class_weight, ignore_index=IGNORE)
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -183,8 +220,9 @@ def train_one(
 
 def predict_torch(net: FrameNet, x: np.ndarray, device: str) -> np.ndarray:
     with torch.no_grad():
-        logits = net(torch.from_numpy(x.T[None]).to(device))[0].T
-        return torch.softmax(logits, dim=1).cpu().numpy().astype(np.float32)
+        padded = np.pad(x, ((0, -len(x) % STRIDE), (0, 0)))
+        logits = net(torch.from_numpy(padded.T[None]).to(device))[0].T[: len(x)]
+        return class_probabilities(logits.cpu().numpy())
 
 
 def _quick_s1_f1(records: Sequence[Dict], probs_list: Sequence[np.ndarray], tol: float = 0.06) -> float:
@@ -209,8 +247,8 @@ def _quick_s1_f1(records: Sequence[Dict], probs_list: Sequence[np.ndarray], tol:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Train FrameNet on GPU with OOF predictions.")
     ap.add_argument("--folds", type=int, default=4)
-    ap.add_argument("--steps", type=int, default=3500)
-    ap.add_argument("--width", type=int, default=48)
+    ap.add_argument("--steps", type=int, default=4000)
+    ap.add_argument("--width", type=int, default=WIDTH)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--output", type=Path, default=FRAME_MODEL_PATH)
@@ -226,7 +264,8 @@ def main() -> int:
     print(
         f"Loaded {len(train_recs)} train ({sum(r['source']=='manual' for r in train_recs)} manual, "
         f"{sum(r['source']=='circor' for r in train_recs)} circor, "
-        f"{sum(r['source']=='ephnogram' for r in train_recs)} ephnogram) + {len(held_recs)} held-out manual "
+        f"{sum(r['source']=='ephnogram' for r in train_recs)} ephnogram, "
+        f"{sum(r['source']=='physionet' for r in train_recs)} physionet) + {len(held_recs)} held-out manual "
         f"in {time.perf_counter() - t0:.1f}s",
         flush=True,
     )
@@ -285,7 +324,6 @@ def main() -> int:
         "steps": args.steps,
         "width": args.width,
         "source_shares": SOURCE_SHARES,
-        "dilations": DILATIONS,
         "folds": fold_reports,
         "held_out_manual_f1_60ms": round(held_f1, 3),
         "total_sec": round(time.perf_counter() - t0, 1),

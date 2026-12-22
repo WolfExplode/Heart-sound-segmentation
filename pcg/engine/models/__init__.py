@@ -11,7 +11,7 @@ from .bundle import (
     validate_frame_weights,
     validate_tree_model,
 )
-from .frame_cnn import CLASSES, frame_embeddings, frame_probabilities_from_embeddings, predict_frames
+from .frame_cnn import CLASSES, class_probabilities, predict_frames, state_logits
 from .trees import tree_scores
 
 __all__ = [
@@ -21,11 +21,11 @@ __all__ = [
     "ModelBundle",
     "S1_MODEL_PATH",
     "S2_MODEL_PATH",
-    "frame_embeddings",
-    "frame_probabilities_from_embeddings",
+    "class_probabilities",
     "load_npz",
     "models_fingerprint",
     "predict_frames",
+    "state_logits",
     "tree_scores",
     "validate_feature_schema",
     "validate_frame_weights",

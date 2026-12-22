@@ -23,6 +23,7 @@ from benchmarking import ephnogram  # noqa: E402
 from benchmarking.datasets import CIRCOR_TRAINING, EPHNOGRAM_ROOT, MANUAL_ROOT, PASCAL_ROOT, PHYSIONET_2016  # noqa: E402
 from benchmarking.scoring import (  # noqa: E402
     DEFAULT_TOLERANCES_SEC,
+    PHYSIONET_TEST_SETS,
     beats_by_rate,
     bpm_errors,
     derive_metrics,
@@ -288,7 +289,7 @@ COHORT_TITLES = {
     "manual_held_out": "Manual, held out",
     "manual_unseen_source": "Manual, held out, unseen source",
     "circor_unseen": "CirCor, unseen patients",
-    "physionet_2016": "PhysioNet 2016, adults",
+    "physionet_2016": "PhysioNet 2016, unseen hospitals",
     "pascal": "PASCAL A+B",
     "ephnogram_dev": "EPHNOGRAM, development (in training)",
     "ephnogram_test": "EPHNOGRAM, final test",
@@ -379,7 +380,7 @@ def run_suite(
         results["circor_unseen"] = _cohort(rows, "s1", "s2")
 
     if include_physionet and PHYSIONET_2016.is_dir():
-        tasks = [(g, str(w), str(m)) for g, w, m in physionet2016_recordings(PHYSIONET_2016)]
+        tasks = [(g, str(w), str(m)) for g, w, m in physionet2016_recordings(PHYSIONET_2016, PHYSIONET_TEST_SETS)]
         rows = _run_pool(_eval_states_one, tasks, jobs, cfg_dict, 4)
         results["physionet_2016"] = {
             **_cohort(rows, "s1", "s2"),

@@ -14,7 +14,7 @@ python -m benchmarking.run_benchmark --final-test                              #
 | Manual, held out | Recordings the models never saw |
 | Manual, held out, unseen source | The same, without uploaders or series that appear in training |
 | CirCor, unseen patients | Public clinical recordings of patients not in training, including those listed under two IDs |
-| PhysioNet 2016, adults | Mostly adult clinical recordings, never used in training. The only check on adult S2 timing |
+| PhysioNet 2016, unseen hospitals | Sets A, C and F: mostly adult clinical recordings from sources never trained on. The only check on adult S2 timing |
 | PASCAL A+B | A dataset never used in training; the best check on unfamiliar audio |
 | EPHNOGRAM, development | Rest, cycling, walking and treadmill tests, with beats taken from a simultaneous ECG. The models train on these people, so use it only to spot regressions |
 | EPHNOGRAM, final test | The same for other people. Scored only with `--final-test` |
@@ -48,13 +48,42 @@ different R-wave detectors agree on every beat and the rhythm is steady for at l
 
 ## PhysioNet 2016
 
-A fixed random sample of up to 100 recordings from each of the training sets A to F (479 in all), with the
-hand-corrected S1 and S2 labels. Noisy stretches are left out.
+The six training sets come from different hospitals and devices, so they are split whole: the models train on
+B, D and E, and A, C and F (527 recordings) are the test. Labels are the hand-corrected S1 and S2 states, without
+noisy stretches.
 
-- The pooled score weights the six sources about equally, so read the per-set table. Set F is by far the hardest.
+- Read the per-set table. Set F is by far the hardest; its scores move by a point or two between training runs.
 - The labels began as the output of Springer's segmenter, which favours that method in comparisons.
-- The rule that lets a confident FrameNet S2 override the delay regressor was chosen on this sample. On 860
-  other recordings from the same sets it raised S2 F1 within 60 ms from 84.2% to 93.1%.
+- Set A shares patients with the 792 recordings of Springer's `example_data.mat`, so never train on it.
+- The two rules in the detector for adults (a confident FrameNet S2 overrides the delay regressor, and doubled beats
+  are dropped) were designed while looking at these sets, so their scores are slightly optimistic.
+
+## Comparison with published methods
+
+Jang et al. 2024: the 792 recordings of Springer's `example_data.mat`, S1 and S2 within 60 ms, averaged per recording,
+recordings over 10.2 s only. All but the engine were trained on these recordings with 10-fold cross-validation by patient.
+
+| Method | F1 |
+|---|---:|
+| Jang 2024, as published | 97.6 |
+| Jang 2024, rebuilt here | 97.3 |
+| U-Net on this project's spectrogram plus envelopes | 97.2 |
+| Renna 2019 U-Net, rebuilt here | 96.8 |
+| The earlier dilated FrameNet | 96.1 |
+| This engine, never trained on these recordings | 95.6 |
+
+TFAN (2020): the start of all four states within 100 ms. The paper trained on 50 set A recordings.
+
+| PhysioNet set | TFAN, as published | This engine |
+|---|---:|---:|
+| A | 97.2 | 99.0 |
+| C | 94.2 | 94.6 |
+| F | 92.6 | 81.0 |
+
+- The engine trains on sets B, D and E, so they are left out.
+- Sounds were widened to the labels' usual length before scoring, because the engine marks them narrower.
+- Neither paper has public code. The TFAN rebuild scored far below the paper (73.7 on set F), so its figures are unconfirmed.
+- Jang chose each model on the fold it was tested on, and which recordings it scored had to be inferred.
 
 ## Manual label quality
 

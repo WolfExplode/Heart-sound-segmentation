@@ -243,11 +243,17 @@ def load_physionet2016_mat(path: Path | str) -> List[Span]:
     ]
 
 
-def physionet2016_recordings(root: Path | str, per_set: Optional[int] = 100) -> List[Tuple[str, Path, Path]]:
-    """``(set, wav, labels)`` for a fixed random sample of up to *per_set* labelled recordings per training set."""
+# PhysioNet 2016 is split by whole source, so the test sets come from hospitals and devices never trained on.
+PHYSIONET_TRAIN_SETS, PHYSIONET_TEST_SETS = "bde", "acf"
+
+
+def physionet2016_recordings(
+    root: Path | str, sets: str, per_set: Optional[int] = None,
+) -> List[Tuple[str, Path, Path]]:
+    """``(set, wav, labels)`` of the labelled recordings in *sets*, or a fixed random sample of *per_set* from each."""
     root_p = Path(root)
     out: List[Tuple[str, Path, Path]] = []
-    for name in "abcdef":
+    for name in sets:
         labels = sorted((root_p / "annotations" / "hand_corrected" / f"training-{name}_StateAns").glob("*.mat"))
         random.Random(0).shuffle(labels)
         taken = 0

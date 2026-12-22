@@ -11,11 +11,11 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
    bandpass, Hilbert envelopes, HF noise envelope & segments, dynamic noise floor, and
    100 Hz log-power spectrogram computed once and frozen).
 2. **Acoustic Evidence & Proposals (`pcg.engine.models`, `pcg.engine.proposals`)**:
-   dilated 1-D FrameNet probabilities `(T, 3)` plus unified candidate Peak extraction
+   1-D U-Net FrameNet probabilities `(T, 3)` plus unified candidate Peak extraction
    (envelope peaks with super-Gaussian center-of-mass refinement + frame-model S1 proposals).
 3. **Beat Detection (`pcg.engine.detectors`)**: one `BeatDetector` seam with two
    sibling adapters:
-   - `LearnedDetector`: named-feature S1 scoring lenses, cycle sequence DP,
+   - `LearnedDetector`: named-feature S1 scoring lenses, cycle sequence DP, removal of S2s decoded as extra S1s,
      and cycle-conditioned learned S2 placement.
    - `HeuristicDetector`: standalone envelope-only fallback / baseline (never required by
      the learned path).

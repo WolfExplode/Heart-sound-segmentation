@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Dict, Optional
 
 import numpy as np
-from scipy.special import expit
+from scipy.special import expit, logit
 
 from ...config import DecoderConfig, TimelineConfig
 from ...models import ModelBundle
@@ -15,7 +15,7 @@ from ...types import (
     PeakType,
     ProposalSet,
 )
-from .cycle_dp import center_selected_s1, decode_cycles
+from .cycle_dp import center_selected_s1, decode_cycles, drop_doubled_beats
 from .features import frame_peak_features
 from .lenses import score_candidates
 from .s2_placer import place_s2_in_cycles
@@ -58,6 +58,10 @@ class LearnedDetector:
         times = peaks.astype(np.float64) / float(sr)
         scores, lens_outputs = score_candidates(signal, proposals, self.config, self.models)
         mask = decode_cycles(times, scores, self.config)
+        ev_mat, _ = frame_peak_features(times, proposals.frame_probs, signal.frame_rate)
+        if proposals.frame_probs is not None:
+            p_s1, p_s2 = np.clip(np.nan_to_num(ev_mat[:, :2]), 1e-3, 1.0 - 1e-3).T
+            mask = drop_doubled_beats(times, mask, logit(p_s1) - logit(p_s2), self.config)
         selected_raw = peaks[mask]
         selected = center_selected_s1(
             selected_raw, proposals.envelope_peaks, sr, self.config.center_snap_max_sec,
@@ -68,7 +72,6 @@ class LearnedDetector:
 
         # Build structured numeric attributions (zero English prose)
         s1_probs = expit(scores)
-        ev_mat, _ = frame_peak_features(times, proposals.frame_probs, signal.frame_rate)
         injected_set = {int(x) for x in proposals.frame_injected.tolist()}
 
         paired_s1 = {s1 for s1, _ in pairs}

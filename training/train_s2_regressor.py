@@ -18,7 +18,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 
 from pcg.engine.detectors.learned.features import build_s2_cycle_features
 from pcg.engine.models import S2_MODEL_PATH, tree_scores
-from training.datasets import CACHE_DIR, export_tree_model, prepare_training_cache
+from training.datasets import CACHE_DIR, export_tree_model, load_oof_predictions, prepare_training_cache
 
 
 def _cycle_targets(
@@ -78,17 +78,11 @@ def main() -> int:
     args = ap.parse_args()
 
     t0 = time.perf_counter()
-    oof_path = args.work / "frame_oof.npz"
-    if not oof_path.is_file():
-        raise FileNotFoundError(f"Missing {oof_path} — run training.train_frame_model first")
-
     train_meta, _ = prepare_training_cache(cache_dir=args.work, jobs=args.jobs)
-    with np.load(oof_path) as data:
-        keys = [str(k) for k in data["keys"].tolist()]
-        oof = {k: data[f"p{i}"] for i, k in enumerate(keys)}
+    oof = load_oof_predictions(args.work / "frame_oof.npz", train_meta)
 
     tasks = [(m, oof[m["key"]], args.manual_weight) for m in train_meta
-             if m["key"] in oof and m["source"] != "ephnogram"]  # its S2 times are averages over many beats
+             if m["source"] != "ephnogram"]  # its S2 times are averages over many beats
     print(f"Extracting named S2 cycle features across {len(tasks)} recordings...", flush=True)
     with ProcessPoolExecutor(args.jobs, initializer=_init_worker) as ex:
         rows = [r for r in ex.map(_extract_one, tasks, chunksize=8) if r is not None]

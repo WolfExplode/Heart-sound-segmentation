@@ -1,8 +1,12 @@
-"""Pure-NumPy dilated 1-D ConvNet forward pass for 10 ms frame S1/S2 probabilities.
+"""Pure-NumPy 1-D U-Net forward pass for 10 ms frame S1/S2 probabilities.
 
 Strictly neural network inference only: spectrogram extraction lives in
 ``pcg.engine.signal``, candidate peak injection lives in ``pcg.engine.proposals``,
 and candidate-level feature pooling lives in ``pcg.engine.detectors.learned.features``.
+
+The network averages pairs of 10 ms frames, halves the time resolution ``DEPTH`` times, then
+climbs back up, joining each level with the matching one on the way down. It scores the four
+states of the cardiac cycle; systole and diastole are summed into ``other`` for the engine.
 """
 from __future__ import annotations
 
@@ -12,73 +16,86 @@ from typing import Dict, Optional
 
 import numpy as np
 
-from .bundle import validate_frame_weights
+from .bundle import FRAME_DEPTH as DEPTH
 
 CLASSES = ("other", "S1", "S2")
+STATES = ("S1", "systole", "S2", "diastole")  # the network's outputs
 
-
-def _conv1d_same(x: np.ndarray, weight: np.ndarray, bias: np.ndarray, dilation: int) -> np.ndarray:
-    """Zero-padded 'same' 1-D convolution. ``x``: ``(T, C_in)``, ``weight``: ``(C_out, C_in, K)``."""
-    k = weight.shape[2]
-    pad = dilation * (k - 1) // 2
-    xp = np.pad(x, ((pad, pad), (0, 0)))
-    out = np.broadcast_to(bias, (len(x), len(bias))).astype(np.float32, copy=True)
-    for j in range(k):
-        out += xp[j * dilation : j * dilation + len(x)] @ weight[:, :, j].T
-    return out
-
-
-_CHUNK_FRAMES = 32768
+FRAMES_PER_STEP = 2  # 10 ms spectrogram frames averaged into one network step
+STRIDE = FRAMES_PER_STEP * 2**DEPTH  # frames per step of the deepest level
+_CHUNK_FRAMES = STRIDE * 1024
+_CONTEXT_FRAMES = STRIDE * 16  # more than can influence one output frame on either side
 _MAX_THREADS = 4
 
 
-def _receptive_radius(weights: Dict[str, np.ndarray]) -> int:
-    """Frames on each side that can influence one output frame (all convs are odd-width)."""
-    r = (weights["in_w"].shape[2] - 1) // 2
-    for i, dilation in enumerate(weights["dilations"]):
-        r += int(dilation) * (weights[f"b{i}_w"].shape[2] - 1) // 2 + (weights[f"b{i}_p"].shape[2] - 1) // 2
-    return r
-
-
-def frame_embeddings(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
-    """Hidden activations before the final 1x1 class projection.
-
-    Long inputs are split into chunks padded by the receptive radius, so every kept frame
-    sees exactly the context (and zero padding at the true edges) it would in one pass. The
-    chunks run on a few threads: NumPy releases the GIL inside matmul and ufuncs.
-    """
-    validate_frame_weights(weights)
-    n = len(spectrogram)
-    if n <= 2 * _CHUNK_FRAMES:
-        return _frame_embeddings_pass(spectrogram, weights)
-    radius = _receptive_radius(weights)
-    out = np.empty((n, weights["in_w"].shape[0]), dtype=np.float32)
-
-    def run(start: int) -> None:
-        end = min(n, start + _CHUNK_FRAMES)
-        lo, hi = max(0, start - radius), min(n, end + radius)
-        out[start:end] = _frame_embeddings_pass(spectrogram[lo:hi], weights)[start - lo : end - lo]
-
-    starts = range(0, n, _CHUNK_FRAMES)
-    with ThreadPoolExecutor(max_workers=max(1, min(_MAX_THREADS, os.cpu_count() or 1))) as pool:
-        list(pool.map(run, starts))
+def _conv1d_same(x: np.ndarray, weight: np.ndarray, bias: np.ndarray) -> np.ndarray:
+    """Zero-padded 'same' 1-D convolution. ``x``: ``(T, C_in)``, ``weight``: ``(C_out, C_in, K)``."""
+    k = weight.shape[2]
+    xp = np.pad(x, ((k // 2, k // 2), (0, 0)))
+    out = np.broadcast_to(bias, (len(x), len(bias))).astype(np.float32, copy=True)
+    for j in range(k):
+        out += xp[j : j + len(x)] @ weight[:, :, j].T
     return out
 
 
-def _frame_embeddings_pass(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
-    x = np.maximum(0.0, _conv1d_same(spectrogram, weights["in_w"], weights["in_b"], 1))
-    for i, dilation in enumerate(weights["dilations"]):
-        y = np.maximum(0.0, _conv1d_same(x, weights[f"b{i}_w"], weights[f"b{i}_b"], int(dilation)))
-        x = x + _conv1d_same(y, weights[f"b{i}_p"], weights[f"b{i}_pb"], 1)
+def _block(x: np.ndarray, weights: Dict[str, np.ndarray], name: str) -> np.ndarray:
+    for i in range(2):
+        x = np.maximum(0.0, _conv1d_same(x, weights[f"{name}_w{i}"], weights[f"{name}_b{i}"]))
     return x
 
 
-def frame_probabilities_from_embeddings(embeddings: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
-    """Softmax probabilities ``(T, 3)`` in ``CLASSES`` order."""
-    logits = _conv1d_same(embeddings, weights["out_w"], weights["out_b"], 1)
-    logits -= logits.max(axis=1, keepdims=True)
-    p = np.exp(logits)
-    return (p / p.sum(axis=1, keepdims=True)).astype(np.float32)
+def _upsample_linear(x: np.ndarray) -> np.ndarray:
+    """Network steps to 10 ms frames, interpolating between step centers."""
+    before, after = np.concatenate([x[:1], x[:-1]]), np.concatenate([x[1:], x[-1:]])
+    out = np.empty((2 * len(x), x.shape[1]), dtype=np.float32)
+    out[0::2] = 0.75 * x + 0.25 * before
+    out[1::2] = 0.75 * x + 0.25 * after
+    return out
+
+
+def _state_logits_pass(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
+    n = len(spectrogram)
+    x = np.pad(spectrogram, ((0, -n % STRIDE), (0, 0))).astype(np.float32, copy=False)
+    x = x.reshape(-1, FRAMES_PER_STEP, x.shape[1]).mean(axis=1)
+    skips = []
+    for level in range(DEPTH + 1):
+        if level:
+            x = x.reshape(-1, 2, x.shape[1]).max(axis=1)
+        x = _block(x, weights, f"down{level}")
+        skips.append(x)
+    for level in reversed(range(DEPTH)):
+        x = _block(np.concatenate([np.repeat(x, 2, axis=0), skips[level]], axis=1), weights, f"up{level}")
+    return _upsample_linear(_conv1d_same(x, weights["out_w"], weights["out_b"]))[:n]
+
+
+def state_logits(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
+    """Unnormalized ``(T, 4)`` scores in ``STATES`` order.
+
+    Long inputs are split into chunks with enough context on each side that every kept frame gets
+    the value one pass would give it. The chunks run on a few threads: NumPy releases the GIL
+    inside matmul and ufuncs.
+    """
+    n = len(spectrogram)
+    if n <= 2 * _CHUNK_FRAMES:
+        return _state_logits_pass(spectrogram, weights)
+    out = np.empty((n, len(STATES)), dtype=np.float32)
+
+    def run(start: int) -> None:
+        end = min(n, start + _CHUNK_FRAMES)
+        lo, hi = max(0, start - _CONTEXT_FRAMES), min(n, end + _CONTEXT_FRAMES)
+        out[start:end] = _state_logits_pass(spectrogram[lo:hi], weights)[start - lo : end - lo]
+
+    with ThreadPoolExecutor(max_workers=max(1, min(_MAX_THREADS, os.cpu_count() or 1))) as pool:
+        list(pool.map(run, range(0, n, _CHUNK_FRAMES)))
+    return out
+
+
+def class_probabilities(logits: np.ndarray) -> np.ndarray:
+    """``(T, 4)`` state scores to ``(T, 3)`` probabilities in ``CLASSES`` order."""
+    p = np.exp(logits - logits.max(axis=1, keepdims=True))
+    p /= p.sum(axis=1, keepdims=True)
+    s1, systole, s2, diastole = p.T
+    return np.stack([systole + diastole, s1, s2], axis=1).astype(np.float32)
 
 
 def predict_frames(
@@ -88,9 +105,9 @@ def predict_frames(
     """Run FrameNet inference on a normalized spectrogram ``(T, F)``."""
     if weights is None or len(spectrogram) == 0:
         return None
-    if spectrogram.shape[1] != weights["in_w"].shape[1]:
+    if spectrogram.shape[1] != weights["down0_w0"].shape[1]:
         raise ValueError(
             f"Spectrogram has {spectrogram.shape[1]} frequency bins, "
-            f"but frame model expects {weights['in_w'].shape[1]}"
+            f"but frame model expects {weights['down0_w0'].shape[1]}"
         )
-    return frame_probabilities_from_embeddings(frame_embeddings(spectrogram, weights), weights)
+    return class_probabilities(state_logits(spectrogram, weights))

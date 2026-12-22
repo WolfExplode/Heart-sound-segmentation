@@ -14,26 +14,26 @@ FRAME_MODEL_PATH = MODELS_DIR / "frame_model.npz"
 S1_MODEL_PATH = MODELS_DIR / "s1_scorer.npz"
 S2_MODEL_PATH = MODELS_DIR / "s2_regressor.npz"
 
-FRAME_SCHEMA_VERSION = 1
+FRAME_SCHEMA_VERSION = 2
+FRAME_DEPTH = 4  # times FrameNet halves the time resolution
 TREE_SCHEMA_VERSION = 1
 
-_FRAME_REQUIRED = frozenset({"schema_version", "frame_rate", "band_hz", "in_w", "in_b", "out_w", "out_b", "dilations"})
+_FRAME_BLOCKS = [f"down{i}" for i in range(FRAME_DEPTH + 1)] + [f"up{i}" for i in range(FRAME_DEPTH)]
+_FRAME_REQUIRED = frozenset(
+    {"schema_version", "frame_rate", "band_hz", "out_w", "out_b"}
+    | {f"{block}_{part}{i}" for block in _FRAME_BLOCKS for part in "wb" for i in range(2)}
+)
 _TREE_REQUIRED = frozenset({"schema_version", "feature_names", "feature", "threshold", "left", "right", "value", "bias", "depth"})
 
 
 def validate_frame_weights(weights: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
     """Verify exported FrameNet arrays and acoustic metadata."""
+    version = int(np.asarray(weights.get("schema_version", 0)).item())
+    if version != FRAME_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported frame model schema_version={version} (expected {FRAME_SCHEMA_VERSION})")
     missing = _FRAME_REQUIRED - weights.keys()
     if missing:
         raise ValueError(f"Frame model weights missing required keys: {sorted(missing)}")
-    version = int(np.asarray(weights["schema_version"]).item())
-    if version != FRAME_SCHEMA_VERSION:
-        raise ValueError(f"Unsupported frame model schema_version={version} (expected {FRAME_SCHEMA_VERSION})")
-    n_blocks = len(weights["dilations"])
-    for i in range(n_blocks):
-        for suffix in (f"b{i}_w", f"b{i}_b", f"b{i}_p", f"b{i}_pb"):
-            if suffix not in weights:
-                raise ValueError(f"Frame model weights missing residual block key {suffix!r}")
     return weights
 
 

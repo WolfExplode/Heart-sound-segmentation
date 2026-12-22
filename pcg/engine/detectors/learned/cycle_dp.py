@@ -76,6 +76,37 @@ def decode_cycles(
     return selected
 
 
+def drop_doubled_beats(
+    times: np.ndarray, selected: np.ndarray, evidence: np.ndarray, cfg: DecoderConfig = DecoderConfig(),
+) -> np.ndarray:
+    """Remove S2s that were decoded as extra S1s, which doubles the heart rate.
+
+    In a true fast rhythm every beat looks equally like an S1 and comes after an equal interval. When
+    every second beat is an S2, both the S1-over-S2 *evidence* and the intervals (systole, diastole)
+    alternate. Each run of ``doubling_window_beats`` votes on its own beats, and a beat goes when at
+    least half of the runs covering it call it the weak one.
+    """
+    width = int(cfg.doubling_window_beats)
+    beats = np.flatnonzero(selected)
+    if len(beats) < width:
+        return selected
+    runs = np.lib.stride_tricks.sliding_window_view(evidence[beats], width)
+    gap = runs[:, 0::2].mean(axis=1) - runs[:, 1::2].mean(axis=1)
+    intervals = np.lib.stride_tricks.sliding_window_view(np.diff(times[beats]), width - 1)
+    first, second = np.median(intervals[:, 0::2], axis=1), np.median(intervals[:, 1::2], axis=1)
+    uneven = np.abs(first - second) >= cfg.doubling_min_interval_change * (first + second)
+
+    even = np.arange(width) % 2 == 0
+    weak = np.where(
+        even, (uneven & (gap < -cfg.doubling_min_gap))[:, None], (uneven & (gap > cfg.doubling_min_gap))[:, None],
+    )
+    covered = (np.arange(len(runs))[:, None] + np.arange(width)).ravel()
+    votes = np.bincount(covered, weak.ravel().astype(float), minlength=len(beats))
+    kept = selected.copy()
+    kept[beats[2 * votes >= np.bincount(covered, minlength=len(beats))]] = False
+    return kept
+
+
 def center_selected_s1(
     selected: np.ndarray,
     envelope_peaks: np.ndarray,

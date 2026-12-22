@@ -106,6 +106,11 @@ class DecoderConfig:
     short_cycle_threshold_sec: float = 0.30
     short_cycle_slope: float = 30.0
     center_snap_max_sec: float = 0.09
+    # Doubled heart rate: alternate beats differ this much in S1-over-S2 log odds (below 4.8 in correctly
+    # labelled training recordings), and alternate intervals by this share of their sum.
+    doubling_window_beats: int = 10
+    doubling_min_gap: float = 5.0
+    doubling_min_interval_change: float = 0.05
 
     # S2 placement inside decoded S1 -> S1 cycles
     s2_search_min_sec: float = 0.065

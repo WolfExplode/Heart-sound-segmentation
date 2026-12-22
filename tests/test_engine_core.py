@@ -242,15 +242,15 @@ def test_median_mad_mask_windowed_matches_per_point_loop():
     assert median_mad_mask_windowed(np.empty(0), np.empty(0), 10.0, 2.0).size == 0
 
 
-def test_chunked_frame_embeddings_match_single_pass(monkeypatch):
+def test_chunked_frame_model_matches_single_pass(monkeypatch):
     from pcg.engine.models import frame_cnn
     from pcg.engine.models.bundle import FRAME_MODEL_PATH
 
     weights = dict(np.load(FRAME_MODEL_PATH))
-    spec = np.random.default_rng(2).standard_normal((9_000, weights["in_w"].shape[1])).astype(np.float32)
-    whole = frame_cnn._frame_embeddings_pass(spec, weights)
-    monkeypatch.setattr(frame_cnn, "_CHUNK_FRAMES", 1_000)  # chunks narrower than the receptive field
-    np.testing.assert_array_equal(frame_cnn.frame_embeddings(spec, weights), whole)
+    spec = np.random.default_rng(2).standard_normal((9_001, weights["down0_w0"].shape[1])).astype(np.float32)
+    whole = frame_cnn._state_logits_pass(spec, weights)
+    monkeypatch.setattr(frame_cnn, "_CHUNK_FRAMES", 10 * frame_cnn.STRIDE)  # chunks narrower than their context
+    np.testing.assert_allclose(frame_cnn.state_logits(spec, weights), whole, atol=1e-4)
 
 
 def test_local_frame_period_matches_per_tick_autocorrelation():

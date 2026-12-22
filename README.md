@@ -97,27 +97,22 @@ F1 in percent, matching each beat within 100 ms (`python -m benchmarking.run_ben
 
 | Recordings the models never saw | Files | S1, all beats | S1, average file | S2, all beats |
 |---|---:|---:|---:|---:|
-| Manual, held out | 26 | 98.92 | 99.17 | not checked by hand |
-| Manual, held out, unseen source | 18 | 98.87 | 99.15 | not checked by hand |
-| CirCor, unseen patients (children) | 769 | 96.77 | 94.65 | 96.73 |
-| PhysioNet 2016, mostly adults | 479 | 93.22 | 94.00 | 85.01 |
-| PASCAL A+B | 105 | 82.76 | 85.98 | no labels scored |
-| EPHNOGRAM final test, rest and exercise | 32 | 99.54 | 99.51 | no labels scored |
-
-One 2.9-hour manual recording holds over two thirds of the held-out beats and 90% of the errors. Its labels are
-almost entirely algorithm output, and the six largest disputes plotted were in handling noise or near silence.
-Without it, the held-out score is 99.68.
+| Manual, held out | 25 | 99.74 | 99.39 | not checked by hand |
+| Manual, held out, unseen source | 17 | 99.73 | 99.51 | not checked by hand |
+| CirCor, unseen patients (children) | 769 | 96.87 | 94.71 | 96.88 |
+| PhysioNet 2016, unseen hospitals (mostly adults) | 527 | 96.42 | 96.60 | 93.29 |
+| PASCAL A+B | 105 | 82.19 | 85.21 | no labels scored |
+| EPHNOGRAM final test, rest and exercise | 32 | 99.56 | 99.33 | no labels scored |
 
 Heart rate is easier than labelling, because swapping S1 and S2 keeps the rhythm. Over 10-second windows
-the BPM is within 5 of the reference in 98.3% of CirCor windows, 90.5% of PhysioNet 2016 windows,
-97.8% of PASCAL windows and 99.7% of
-EPHNOGRAM final test windows.
+the BPM is within 5 of the reference in 98.3% of CirCor windows, 96.0% of PhysioNet 2016
+windows, 95.6% of PASCAL windows and 99.7% of EPHNOGRAM final test windows.
 
-The plausibility warning misses many bad results: it caught 21 of the 47 CirCor recordings, 37 of the 53 PhysioNet
-2016 recordings and none of the 17 PASCAL recordings whose S1 score was below 80%. Look at the labels before relying on a recording.
+The plausibility warning misses many bad results. Of the recordings whose S1 score was below 80%, it caught
+20 of 44 in CirCor, 22 of 28 in PhysioNet 2016 and none of 19 in PASCAL. Look at the labels before relying on a recording.
 
-S2 is weakest on adult clinical recordings. PhysioNet 2016 counts each of its six sources about equally: set F
-is poor (S1 82, S2 60), and the other five reach 90 to 98 for S2.
+Results vary by hospital and device. PhysioNet set A scores 99.5 for S1 and 98.7 for S2, but set F only 86.6 and
+75.3, often because S2 is labelled as an extra S1 and the heart rate doubles.
 
 Expect scores nearer PASCAL's on short or unfamiliar recordings. The manual recordings resemble the
 training data, and their labels began as algorithm output, so those scores are optimistic. The
@@ -166,7 +161,7 @@ pcg/
     gaps.py                 Display-only large-gap / quiet-window overlays (owns GapOverlayConfig)
     traces.py               Self-describing workspace Trace catalog
   app/                      PySide6 + PyQtGraph desktop run screen & annotation workspace
-training/                   End-to-end training from canonical .annotation.json, CirCor train split & EPHNOGRAM development people
+training/                   End-to-end training from canonical .annotation.json, CirCor train split, EPHNOGRAM development people & PhysioNet sets B, D, E
 benchmarking/               Manual, CirCor unseen, PhysioNet 2016, PASCAL A+B, EPHNOGRAM (ECG reference), and structural defect benchmarks
 tools/                      Directory Opus button that opens the selection in the app
 tests/                      AST + runtime boundary tests, schema tests, engine, CLI, and offscreen Qt tests
@@ -185,7 +180,7 @@ See [benchmarking](benchmarking/README.md) and [training](training/README.md).
 
 ## Data credits
 
-The models are trained partly on EPHNOGRAM (below) and the
+The models are trained partly on EPHNOGRAM and PhysioNet 2016 (below) and the
 [CirCor DigiScope Phonocardiogram Dataset 1.0.3](https://physionet.org/content/circor-heart-sound/1.0.3/)
 (Oliveira et al., PhysioNet), used under the
 [Open Data Commons Attribution License](https://opendatacommons.org/licenses/by/1-0/). The benchmark also uses the

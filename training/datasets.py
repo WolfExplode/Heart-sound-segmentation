@@ -7,22 +7,28 @@ consume the exact same pure-engine preprocessing with zero legacy CSV dependenci
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
+import csv
+from dataclasses import asdict
 from functools import lru_cache
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
 from benchmarking import ephnogram
-from benchmarking.datasets import CIRCOR_TRAINING, EPHNOGRAM_ROOT, MANUAL_ROOT
+from benchmarking.datasets import CIRCOR_TRAINING, EPHNOGRAM_ROOT, MANUAL_ROOT, PHYSIONET_2016
 from benchmarking.scoring import (
+    PHYSIONET_TRAIN_SETS,
     Span,
     labeled_windows,
     load_circor_tsv,
+    load_physionet2016_mat,
+    physionet2016_recordings,
     s1_centers,
     s2_centers,
     split_circor_recordings,
@@ -36,11 +42,32 @@ from pcg.engine.signal import condition_signal
 
 CACHE_DIR = Path("outputs/train_cache")
 IGNORE = -1
+PHYSIONET_PER_SET = 600  # set E has 1,926 recordings; the other training sets have fewer than this
 FRAME_LABELS = {"S1": 1, "S2": 2, "systole": 0, "diastole": 0}
 
 
 def circor_subject_group(name: str) -> str:
     return "circor:" + Path(name).stem.split("_")[0]
+
+
+@lru_cache(maxsize=1)
+def _physionet_original_names() -> Dict[str, str]:
+    with (PHYSIONET_2016 / "annotations" / "Online_Appendix_training_set.csv").open(
+        newline="", encoding="utf-8-sig", errors="replace",
+    ) as f:
+        return {row[0].strip(): row[2].strip() for row in list(csv.reader(f))[1:]}
+
+
+def physionet_subject_group(name: str) -> str:
+    """Recordings that may share a person. Set B names its subjects; set E only numbers its recordings in order."""
+    stem = Path(name).stem
+    original = _physionet_original_names().get(stem, stem)
+    subject = re.match(r"S\d+", original) if stem.startswith("b") else None
+    if subject:
+        original = subject.group()
+    elif stem.startswith("e") and original[1:].isdigit():
+        original = f"e{int(original[1:]) // 20}"
+    return f"physionet:{stem[0]}:{original}"
 
 
 def spans_to_frame_labels(
@@ -58,7 +85,8 @@ def spans_to_frame_labels(
 @lru_cache(maxsize=1)
 def _preprocessing_version() -> str:
     """Hash of the settings and code that turn audio into cached arrays."""
-    h = hashlib.sha1(json.dumps(DEFAULT_CONFIG.to_dict(), sort_keys=True).encode("utf-8"))
+    settings = [asdict(DEFAULT_CONFIG.signal), asdict(DEFAULT_CONFIG.proposals)]
+    h = hashlib.sha1(json.dumps(settings, sort_keys=True).encode("utf-8"))
     for module in (signal, proposals):
         h.update(Path(module.__file__).read_bytes())
     return h.hexdigest()
@@ -103,13 +131,13 @@ def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
         windows = np.asarray(labeled_windows([(a, b, k) for a, b, k in derived if k != annotation.NOISY]), dtype=np.float64)
         group = source_group(wav_path.name)
     else:
-        derived = load_circor_tsv(label_path)
+        derived = load_physionet2016_mat(label_path) if source == "physionet" else load_circor_tsv(label_path)
         gt_s1 = np.asarray(s1_centers(derived), dtype=np.float64)
         gt_s2 = np.asarray(s2_centers(derived), dtype=np.float64)
         manual_origin = np.zeros(0, dtype=bool)
         sound_centers = np.zeros(0, dtype=np.float64)
         windows = np.asarray(labeled_windows(derived), dtype=np.float64)
-        group = circor_subject_group(wav_path.name)
+        group = (physionet_subject_group if source == "physionet" else circor_subject_group)(wav_path.name)
 
     if not npz_path.is_file():
         if sig is None:
@@ -157,12 +185,14 @@ def prepare_training_cache(
     cache_dir: Path = CACHE_DIR,
     include_circor: bool = True,
     include_ephnogram: bool = True,
+    include_physionet: bool = True,
     jobs: int = 10,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Prepare cached conditioned signals for training recordings and held-out manual test files.
 
-    Strictly excludes the people in the EPHNOGRAM final test, the held-out Manual recordings (``benchmarking/manual_split.json``) and all CirCor unseen-subject
-    test recordings from the returned ``train_records`` list.
+    Strictly excludes the people in the EPHNOGRAM final test, the PhysioNet 2016 test sets, the held-out Manual
+    recordings (``benchmarking/manual_split.json``) and all CirCor unseen-subject test recordings from the
+    returned ``train_records`` list.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     pairs = manual_pairs(MANUAL_ROOT)
@@ -191,10 +221,26 @@ def prepare_training_cache(
         for record in ephnogram.cohort_records(EPHNOGRAM_ROOT, "development"):
             train_tasks.append(("ephnogram", str(record.header.with_suffix(".dat")), str(record.header), str(cache_dir)))
 
+    if include_physionet and PHYSIONET_2016.is_dir():
+        for _, wav, mat in physionet2016_recordings(PHYSIONET_2016, PHYSIONET_TRAIN_SETS, PHYSIONET_PER_SET):
+            train_tasks.append(("physionet", str(wav), str(mat), str(cache_dir)))
+
     with ProcessPoolExecutor(jobs, initializer=_init_worker) as ex:
         train_meta = list(ex.map(_prepare_one, train_tasks, chunksize=8))
         held_meta = list(ex.map(_prepare_one, held_tasks, chunksize=4))
     return train_meta, held_meta
+
+
+def load_oof_predictions(path: Path, records: Sequence[Dict[str, Any]]) -> Dict[str, np.ndarray]:
+    """FrameNet's out-of-fold predictions by record key. Every record must have one."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing {path} - run training.train_frame_model first")
+    with np.load(path) as data:
+        oof = {str(k): data[f"p{i}"] for i, k in enumerate(data["keys"].tolist())}
+    missing = sum(r["key"] not in oof for r in records)
+    if missing:
+        raise ValueError(f"{path} lacks {missing} of {len(records)} recordings - rerun training.train_frame_model")
+    return oof
 
 
 def assign_balanced_group_folds(records: Sequence[Dict[str, Any]], n_folds: int = 4) -> Dict[str, int]:
