@@ -23,6 +23,17 @@ def _audible(s1: int, s2: int, signal: ConditionedSignal, cfg: DecoderConfig) ->
     )
 
 
+def _confidence(sounds: np.ndarray, state_probs: np.ndarray) -> float:
+    """Mean probability of the decoded state minus that of the opposite one (S1 and S2 swapped), 1 at best."""
+    complete = np.flatnonzero(np.isfinite(sounds[:, 2]))
+    if len(complete) == 0:
+        return 0.0
+    edges = np.column_stack([sounds[complete], sounds[complete + 1, 0]]).astype(np.int64)
+    frames = np.concatenate([np.arange(a, b) for a, b in edges[:, [0, -1]]])
+    states = np.repeat(np.tile(np.arange(4), len(edges)), np.diff(edges, axis=1).ravel())
+    return float(np.mean(state_probs[frames, states] - state_probs[frames, (states + 2) % 4]))
+
+
 def _state_edges(sounds: np.ndarray, signal: ConditionedSignal) -> np.ndarray:
     """``(n_beats, 5)`` samples at which each beat's S1, systole, S2 and diastole start, and its cycle ends.
 
@@ -89,4 +100,4 @@ def detect_beats(
             for start, end, state in zip(row, row[1:], ("S1", "systole", "S2", "diastole"))
             if end > start
         ))
-    return DetectionResult(s1, tuple(pairs), attributions, state_probs, timeline)
+    return DetectionResult(s1, tuple(pairs), attributions, state_probs, timeline, _confidence(sounds, state_probs))

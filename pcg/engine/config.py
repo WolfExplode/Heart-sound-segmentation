@@ -122,7 +122,7 @@ class MetricsConfig:
 
 @dataclass(frozen=True)
 class QualityConfig:
-    """Post-hoc BPM plausibility gate thresholds (diagnostic only)."""
+    """When to warn that a result looks wrong (diagnostic only)."""
 
     bpm_min_physiological: float = 30.0
     bpm_max_physiological: float = 220.0
@@ -131,6 +131,7 @@ class QualityConfig:
     bpm_coverage_gap_sec: float = 4.0
     bpm_trailing_coverage_frac: float = 0.90
     bpm_min_beats_for_fraction_checks: int = 8
+    min_confidence: float = 0.75  # below this, S1 and S2 are often mislabelled
 
 
 _SECTION_SPECS: Tuple[Tuple[str, type], ...] = (

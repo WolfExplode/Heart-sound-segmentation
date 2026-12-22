@@ -21,7 +21,7 @@ from torch import nn
 
 from pcg.engine.config import DEFAULT_CONFIG
 from pcg.engine.cycle_path import decode_cycles
-from pcg.engine.models import FRAME_MODEL_PATH, STATES, predict_states, state_probabilities, validate_frame_weights
+from pcg.engine.models import FRAME_MODEL_PATH, STATES, predict_states, split_networks, state_probabilities
 from pcg.engine.models.frame_cnn import DEPTH, FRAME_SCHEMA_VERSION, FRAMES_PER_STEP, STRIDE
 from training.datasets import (
     CACHE_DIR,
@@ -68,25 +68,30 @@ class FrameNet(nn.Module):
         def _arr(t: torch.Tensor) -> np.ndarray:
             return t.detach().cpu().numpy().astype(np.float32)
 
-        sig_cfg = DEFAULT_CONFIG.signal
-        w: Dict[str, np.ndarray] = {
-            "schema_version": np.int32(FRAME_SCHEMA_VERSION),
-            "frame_rate": np.int32(sig_cfg.frame_rate),
-            "band_hz": np.asarray([sig_cfg.spectrogram_low_hz, sig_cfg.spectrogram_high_hz], dtype=np.float32),
-            "out_w": _arr(self.out.weight),
-            "out_b": _arr(self.out.bias),
-        }
+        w: Dict[str, np.ndarray] = {"out_w": _arr(self.out.weight), "out_b": _arr(self.out.bias)}
         for kind, blocks in (("down", self.down), ("up", self.up)):
             for level, block in enumerate(blocks):
                 for i, (conv, norm) in enumerate(((block[0], block[1]), (block[4], block[5]))):
                     gain = norm.weight / torch.sqrt(norm.running_var + norm.eps)
                     w[f"{kind}{level}_w{i}"] = _arr(conv.weight * gain[:, None, None])
                     w[f"{kind}{level}_b{i}"] = _arr((conv.bias - norm.running_mean) * gain + norm.bias)
-        return validate_frame_weights(w)
+        return w
+
+
+def pack_networks(nets: Sequence[FrameNet]) -> Dict[str, np.ndarray]:
+    """The arrays of a model file: each layer stacked over *nets*, in half precision."""
+    sig_cfg = DEFAULT_CONFIG.signal
+    layers = [net.export_weights() for net in nets]
+    return {
+        "schema_version": np.int32(FRAME_SCHEMA_VERSION),
+        "frame_rate": np.int32(sig_cfg.frame_rate),
+        "band_hz": np.asarray([sig_cfg.spectrogram_low_hz, sig_cfg.spectrogram_high_hz], dtype=np.float32),
+        **{name: np.stack([w[name] for w in layers]).astype(np.float16) for name in layers[0]},
+    }
 
 
 class _CropSampler:
-    """Random crops with SpecAugment. Each source gets a fixed share, spread over its labelled time."""
+    """Random crops. Each source gets a fixed share, spread over its labelled time."""
 
     def __init__(self, records: Sequence[Dict], seed: int, shares: Dict[str, float]):
         self.rng = np.random.default_rng(seed)
@@ -101,7 +106,7 @@ class _CropSampler:
         self.probs /= self.probs.sum()
 
     def fill(self, xb: np.ndarray, yb: np.ndarray) -> None:
-        rng, n_in, crop = self.rng, xb.shape[1], xb.shape[2]
+        rng, crop = self.rng, xb.shape[2]
         picks = rng.choice(len(self.records), size=len(xb), p=self.probs)
         for b, idx in enumerate(picks):
             rec = self.records[int(idx)]
@@ -111,13 +116,47 @@ class _CropSampler:
             sy = rec["y"][start : start + crop]
             xb[b, :, : sx.shape[1]] = sx
             yb[b, : len(sy)] = sy
-            # Spectral tilt/offset + frequency/time masking
-            xb[b] += (rng.normal(0.0, 0.3) * np.linspace(-1.0, 1.0, n_in) + rng.normal(0.0, 0.2, n_in))[:, None]
-            f0 = int(rng.integers(n_in))
-            xb[b, f0 : f0 + int(rng.integers(0, 4))] = 0.0
-            if rng.random() < 0.3:
-                t0 = int(rng.integers(crop))
-                xb[b, :, t0 : t0 + int(rng.integers(5, 25))] = 0.0
+
+
+def _augment(x: torch.Tensor, y: torch.Tensor, vary_sounds: bool) -> torch.Tensor:
+    """Vary what differs between people, devices and chest positions. ``x``: ``(B, F, T)``, ``y``: ``(B, T)``.
+
+    *vary_sounds* also changes the loudness of S1 and S2 and adds noise.
+    """
+    b, f, t = x.shape
+    dev = x.device
+
+    def rand(*shape: int) -> torch.Tensor:
+        return torch.rand(*shape, device=dev)
+
+    def normal(*shape: int) -> torch.Tensor:
+        return torch.randn(*shape, device=dev)
+
+    tilt = torch.linspace(-1.0, 1.0, f, device=dev)
+    if vary_sounds:
+        # Make S1 and S2 louder or quieter, each on its own, so that loudness does not tell them apart
+        for state in ("S1", "S2"):
+            inside = (y == STATES.index(state)).float()[:, None]
+            soft = nn.functional.avg_pool1d(inside, 9, 1, 4, count_include_pad=False)
+            x = x + soft * (normal(b) * 0.4 * (rand(b) < 0.7))[:, None, None]
+        # Add background noise to half the crops, then normalize them again as the spectrogram is
+        level = (rand(b) * 3.0 - 2.0)[:, None] + normal(b)[:, None] * 0.5 * tilt
+        power = nn.functional.avg_pool1d(-torch.log(rand(b, f, t).clamp(min=1e-6)), 5, 1, 2)
+        noisy = torch.logaddexp(x, level[..., None] + torch.log(power))
+        centre = noisy.median(2, keepdim=True).values
+        spread = 1.48 * (noisy - centre).abs().median(2, keepdim=True).values
+        x = torch.where((rand(b) < 0.5)[:, None, None], (noisy - centre) / spread.clamp(min=0.5), x)
+    # Tilt and offset the spectrum
+    x = x + (normal(b)[:, None] * 0.3 * tilt + normal(b, f) * 0.2)[..., None]
+
+    def band(n: int, start: torch.Tensor, width: torch.Tensor) -> torch.Tensor:
+        at = torch.arange(n, device=dev)
+        return (at >= start[:, None]) & (at < (start + width)[:, None])
+
+    # Hide up to three frequency bins and, in some crops, up to 0.24 s
+    x = x.masked_fill(band(f, (rand(b) * f).long(), (rand(b) * 4).long())[..., None], 0.0)
+    hidden = (5 + rand(b) * 20).long() * (rand(b) < 0.3)
+    return x.masked_fill(band(t, (rand(b) * t).long(), hidden)[:, None], 0.0)
 
 
 def _load_arrays(meta: Sequence[Dict]) -> List[Dict]:
@@ -147,6 +186,7 @@ def train_one(
     seed: int,
     device: str,
     *,
+    vary_sounds: bool = False,
     width: int = WIDTH,
     crop: int = CROP,
     batch: int = 48,
@@ -182,8 +222,9 @@ def train_one(
         if use_cuda:
             events[slot] = torch.cuda.Event()
             events[slot].record()
+        augmented = _augment(xg, yg, vary_sounds)
         with torch.autocast("cuda", torch.bfloat16, enabled=use_cuda):
-            logits = net(xg)
+            logits = net(augmented)
         loss = nn.functional.cross_entropy(logits.float(), yg, ignore_index=IGNORE)
         opt.zero_grad()
         loss.backward()
@@ -193,11 +234,16 @@ def train_one(
     return net
 
 
-def predict_torch(net: FrameNet, x: np.ndarray, device: str) -> np.ndarray:
+def train_pair(records: Sequence[Dict], steps: int, seed: int, device: str, width: int) -> List[FrameNet]:
+    """The model's two networks. The second copes better with new devices, the first with some adult recordings."""
+    return [train_one(records, steps, seed, device, vary_sounds=vary, width=width) for vary in (False, True)]
+
+
+def predict_torch(nets: Sequence[FrameNet], x: np.ndarray, device: str) -> np.ndarray:
     with torch.no_grad():
         padded = np.pad(x, ((0, -len(x) % STRIDE), (0, 0)))
-        logits = net(torch.from_numpy(padded.T[None]).to(device))[0].T[: len(x)]
-        return state_probabilities(logits.cpu().numpy())
+        batch = torch.from_numpy(padded.T[None]).to(device)
+        return sum(state_probabilities(net(batch)[0].T[: len(x)].cpu().numpy()) for net in nets) / len(nets)
 
 
 def _beat_f1(records: Sequence[Dict], probs: Sequence[np.ndarray], tol: float = 0.1) -> Tuple[float, float]:
@@ -254,8 +300,8 @@ def main() -> int:
         tf = time.perf_counter()
         tr = [r for r in train_recs if fold_of[r["group"]] != k]
         va = [r for r in train_recs if fold_of[r["group"]] == k]
-        net = train_one(tr, args.steps, args.seed + k, device, width=args.width)
-        va_probs = [predict_torch(net, r["x"], device) for r in va]
+        nets = train_pair(tr, args.steps, args.seed + k, device, args.width)
+        va_probs = [predict_torch(nets, r["x"], device) for r in va]
         scores = {}
         for source in SOURCE_SHARES:
             rows = [(r, p) for r, p in zip(va, va_probs) if r["source"] == source]
@@ -267,21 +313,22 @@ def main() -> int:
 
     # Train final model on all training recordings
     tf = time.perf_counter()
-    final_net = train_one(train_recs, args.steps, args.seed + 100, device, width=args.width)
-    weights = final_net.export_weights()
+    final_nets = train_pair(train_recs, args.steps, args.seed + 100, device, args.width)
+    arrays = pack_networks(final_nets)
+    networks = split_networks(arrays)
 
     # Verify NumPy inference matches exact FP32 PyTorch CPU output (avoids Ampere TF32 rounding)
     sample_x = held_recs[0]["x"][:500]
     np.testing.assert_allclose(
-        predict_torch(final_net.cpu(), sample_x, "cpu"),
-        predict_states(sample_x, weights),
-        atol=1e-5,
+        predict_torch([net.cpu() for net in final_nets], sample_x, "cpu"),
+        predict_states(sample_x, networks),
+        atol=5e-3,  # the file is in half precision
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(args.output, **weights)
+    np.savez_compressed(args.output, **arrays)
 
-    held_probs = [predict_states(r["x"], weights) for r in held_recs]
+    held_probs = [predict_states(r["x"], networks) for r in held_recs]
     held_s1, held_s2 = _beat_f1(held_recs, held_probs)
     print(f"  final ({time.perf_counter() - tf:.1f}s): held-out manual S1/S2 F1 {held_s1:.2f}/{held_s2:.2f} -> {args.output}", flush=True)
 

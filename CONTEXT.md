@@ -10,7 +10,7 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 1. **Conditioning (`pcg.engine.signal`)**: `AudioSignal -> ConditionedSignal` (hum notch,
    bandpass, Hilbert envelopes, HF noise envelope & segments, dynamic noise floor, and
    100 Hz log-power spectrogram computed once and frozen).
-2. **State probabilities (`pcg.engine.models`)**: FrameNet, a 1-D U-Net, gives every 10 ms frame a
+2. **State probabilities (`pcg.engine.models`)**: FrameNet, two averaged 1-D U-Nets, gives every 10 ms frame a
    probability of S1, systole, S2 and diastole, `(T, 4)`.
 3. **Beat Detection (`pcg.engine.beats`, `pcg.engine.cycle_path`)**: finds the chain of S1 -> systole ->
    S2 -> diastole cycles that best fits those probabilities while the tempo changes gradually. The start and

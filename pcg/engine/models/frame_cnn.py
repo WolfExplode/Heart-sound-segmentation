@@ -1,7 +1,8 @@
 """FrameNet: pure-NumPy 1-D U-Net giving the cardiac state probabilities of every 10 ms frame.
 
 The network averages pairs of 10 ms frames, halves the time resolution ``DEPTH`` times, then
-climbs back up, joining each level with the matching one on the way down.
+climbs back up, joining each level with the matching one on the way down. The model is two such
+networks, trained differently, whose probabilities are averaged.
 """
 from __future__ import annotations
 
@@ -9,12 +10,12 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Sequence, Tuple
 
 import numpy as np
 
 FRAME_MODEL_PATH = Path(__file__).resolve().parent / "frame_model.npz"
-FRAME_SCHEMA_VERSION = 2
+FRAME_SCHEMA_VERSION = 3
 STATES = ("S1", "systole", "S2", "diastole")  # the network's outputs
 DEPTH = 4  # times the network halves the time resolution
 
@@ -25,28 +26,28 @@ _CONTEXT_FRAMES = STRIDE * 16  # more than can influence one output frame on eit
 _MAX_THREADS = 4
 
 _BLOCKS = [f"down{i}" for i in range(DEPTH + 1)] + [f"up{i}" for i in range(DEPTH)]
-_REQUIRED = frozenset(
-    {"schema_version", "frame_rate", "band_hz", "out_w", "out_b"}
-    | {f"{block}_{part}{i}" for block in _BLOCKS for part in "wb" for i in range(2)}
-)
+_LAYERS = frozenset({"out_w", "out_b"} | {f"{block}_{part}{i}" for block in _BLOCKS for part in "wb" for i in range(2)})
+_REQUIRED = _LAYERS | {"schema_version", "frame_rate", "band_hz"}
 
 
-def validate_frame_weights(weights: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
-    """Verify exported FrameNet arrays and acoustic metadata."""
-    version = int(np.asarray(weights.get("schema_version", 0)).item())
+def split_networks(arrays: Dict[str, np.ndarray]) -> Tuple[Dict[str, np.ndarray], ...]:
+    """The layers of each network in a model file, where every layer is stacked over the networks."""
+    version = int(np.asarray(arrays.get("schema_version", 0)).item())
     if version != FRAME_SCHEMA_VERSION:
         raise ValueError(f"Unsupported frame model schema_version={version} (expected {FRAME_SCHEMA_VERSION})")
-    missing = _REQUIRED - weights.keys()
+    missing = _REQUIRED - arrays.keys()
     if missing:
         raise ValueError(f"Frame model weights missing required keys: {sorted(missing)}")
-    return weights
+    return tuple(
+        {name: arrays[name][i].astype(np.float32) for name in _LAYERS} for i in range(len(arrays["out_w"]))
+    )
 
 
 @lru_cache(maxsize=1)
-def load_frame_weights() -> Dict[str, np.ndarray]:
-    """The bundled production weights."""
+def load_networks() -> Tuple[Dict[str, np.ndarray], ...]:
+    """The bundled production networks."""
     with np.load(FRAME_MODEL_PATH, allow_pickle=False) as data:
-        return validate_frame_weights({name: data[name] for name in data.files})
+        return split_networks({name: data[name] for name in data.files})
 
 
 def _conv1d_same(x: np.ndarray, weight: np.ndarray, bias: np.ndarray) -> np.ndarray:
@@ -117,13 +118,11 @@ def state_probabilities(logits: np.ndarray) -> np.ndarray:
     return (p / p.sum(axis=1, keepdims=True)).astype(np.float32)
 
 
-def predict_states(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
-    """``(T, 4)`` probabilities in ``STATES`` order for a normalized spectrogram ``(T, F)``."""
+def predict_states(spectrogram: np.ndarray, networks: Sequence[Dict[str, np.ndarray]]) -> np.ndarray:
+    """``(T, 4)`` probabilities in ``STATES`` order for a normalized spectrogram ``(T, F)``, averaged over *networks*."""
     if len(spectrogram) == 0:
         return np.empty((0, len(STATES)), dtype=np.float32)
-    if spectrogram.shape[1] != weights["down0_w0"].shape[1]:
-        raise ValueError(
-            f"Spectrogram has {spectrogram.shape[1]} frequency bins, "
-            f"but frame model expects {weights['down0_w0'].shape[1]}"
-        )
-    return state_probabilities(state_logits(spectrogram, weights))
+    n_bins = networks[0]["down0_w0"].shape[1]
+    if spectrogram.shape[1] != n_bins:
+        raise ValueError(f"Spectrogram has {spectrogram.shape[1]} frequency bins, but frame model expects {n_bins}")
+    return sum(state_probabilities(state_logits(spectrogram, net)) for net in networks) / len(networks)

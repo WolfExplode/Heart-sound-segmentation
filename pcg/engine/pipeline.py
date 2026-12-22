@@ -18,7 +18,7 @@ from .beats import detect_beats
 from .config import DEFAULT_CONFIG, EngineConfig
 from .defects import Defect, check_bpm_plausibility, find_defects
 from .metrics import calculate_metrics
-from .models import load_frame_weights, predict_states
+from .models import load_networks, predict_states
 from .signal import condition_signal
 from .types import (
     AudioSignal,
@@ -91,7 +91,7 @@ class Pipeline:
         return condition_signal(audio, cfg.signal)
 
     def run_detection(self, signal: ConditionedSignal, cfg: EngineConfig = DEFAULT_CONFIG) -> DetectionResult:
-        return detect_beats(signal, predict_states(signal.spectrogram, load_frame_weights()), cfg.decoder)
+        return detect_beats(signal, predict_states(signal.spectrogram, load_networks()), cfg.decoder)
 
     def run(
         self,
@@ -135,6 +135,7 @@ class Pipeline:
                 metrics.instant_bpm_raw if metrics is not None else np.empty(0),
                 signal.duration_sec,
                 cfg.quality,
+                confidence=detection.confidence,
             )
             if quality.failed:
                 logging.warning("BPM plausibility gate flagged run: %s", "; ".join(quality.reasons))

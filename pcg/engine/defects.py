@@ -52,8 +52,10 @@ def check_bpm_plausibility(
     instant_bpm: np.ndarray,
     total_duration_sec: float,
     cfg: QualityConfig = QualityConfig(),
+    *,
+    confidence: float = 1.0,
 ) -> QualityReport:
-    """Post-hoc plausibility gate on raw instantaneous BPM (diagnostic only)."""
+    """Warn when raw instantaneous BPM is implausible or the detector was unsure (diagnostic only)."""
     bt = np.asarray(bpm_times, dtype=np.float64)
     ib = np.asarray(instant_bpm, dtype=np.float64)
     if len(ib) == 0 or total_duration_sec <= 0:
@@ -96,6 +98,9 @@ def check_bpm_plausibility(
     cov = last_t / float(total_duration_sec)
     trail_gap = float(total_duration_sec) - last_t
     metrics["trailing_coverage_frac"] = cov
+    metrics["confidence"] = float(confidence)
+    if confidence < cfg.min_confidence:
+        reasons.append(f"the detector is unsure of its S1 and S2 labels (confidence {100 * confidence:.0f}%)")
     if cov < cfg.bpm_trailing_coverage_frac and trail_gap > cfg.bpm_coverage_gap_sec:
         reasons.append(
             f"beat detection stops at {last_t:.1f}s, only {cov * 100:.0f}% of the {total_duration_sec:.1f}s recording"

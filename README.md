@@ -97,22 +97,23 @@ F1 in percent, matching each beat within 100 ms (`python -m benchmarking.run_ben
 
 | Recordings the models never saw | Files | S1, all beats | S1, average file | S2, all beats |
 |---|---:|---:|---:|---:|
-| Manual, held out | 25 | 99.70 | 99.17 | not checked by hand |
-| Manual, held out, unseen source | 17 | 99.70 | 99.18 | not checked by hand |
-| CirCor, unseen patients (children) | 769 | 96.94 | 94.83 | 96.80 |
-| PhysioNet 2016, unseen hospitals (mostly adults) | 527 | 96.63 | 96.84 | 93.52 |
-| PASCAL A+B | 105 | 82.54 | 85.60 | no labels scored |
-| EPHNOGRAM final test, rest and exercise | 32 | 99.45 | 99.21 | no labels scored |
+| Manual, held out | 25 | 99.72 | 99.19 | not checked by hand |
+| Manual, held out, unseen source | 17 | 99.74 | 99.33 | not checked by hand |
+| CirCor, unseen patients (children) | 769 | 97.35 | 95.80 | 97.26 |
+| PhysioNet 2016, unseen hospitals (mostly adults) | 527 | 96.43 | 96.63 | 93.19 |
+| PASCAL A+B | 105 | 82.47 | 85.46 | no labels scored |
+| EPHNOGRAM final test, rest and exercise | 32 | 99.64 | 99.44 | no labels scored |
 
 Heart rate is easier than labelling, because swapping S1 and S2 keeps the rhythm. Over 10-second windows
-the BPM is within 5 of the reference in 97.8% of CirCor windows, 97.2% of PhysioNet 2016
-windows, 97.8% of PASCAL windows and 99.7% of EPHNOGRAM final test windows.
+the BPM is within 5 of the reference in 97.9% of CirCor windows, 96.7% of PhysioNet 2016
+windows, 96.7% of PASCAL windows and 99.8% of EPHNOGRAM final test windows.
 
-The plausibility warning misses many bad results. Of the recordings whose S1 score was below 80%, it caught
-22 of 44 in CirCor, 19 of 25 in PhysioNet 2016 and 1 of 18 in PASCAL. Look at the labels before relying on a recording.
+The warning, given when the BPM is implausible or the detector is unsure of its labels, still misses bad results. Of the recordings whose S1 score was below 80%, it caught
+24 of 36 in CirCor, 24 of 32 in PhysioNet 2016 and 1 of 18 in PASCAL. It also warned about 14% of the good CirCor
+recordings and 11% of the good PhysioNet ones. Look at the labels before relying on a recording.
 
-Results vary by hospital and device. PhysioNet set A scores 99.5 for S1 and 98.5 for S2, but set F only 87.3 and
-76.8, often because S2 is labelled as an extra S1 and the heart rate doubles.
+Results vary by hospital and device. PhysioNet set A scores 99.5 for S1 and 98.6 for S2, but set F only 86.6 and
+75.2, often because S2 is labelled as an extra S1 and the heart rate doubles.
 
 Expect scores nearer PASCAL's on short or unfamiliar recordings. The manual recordings resemble the
 training data, and their labels began as algorithm output, so those scores are optimistic. The
@@ -146,11 +147,11 @@ pcg/
     physiology.py           Expected systole and diastole at a heart rate, for display
     math_utils.py           Linear interpolation, MAD filtering, Gaussian smoothing
     signal.py               AudioSignal -> ConditionedSignal (envelopes, noise floor, HF spans, 100 Hz spectrogram)
-    models/                 FrameNet: S1 / systole / S2 / diastole probabilities, 100 per second, and its weights
+    models/                 FrameNet, two averaged networks: S1 / systole / S2 / diastole probabilities, 100 per second, and its weights
     beats.py                Beats and the state timeline from the decoded cycles; checks each S2 is audible
     cycle_path.py           The decoder: best chain of cardiac cycles with a gradually changing tempo
     metrics.py              Single-clock BPM belief (blank across gaps), recovery window, HRV
-    defects.py              Structural invariant checks & post-hoc BPM plausibility gate
+    defects.py              Structural invariant checks & the warning for implausible BPM or unsure labels
     pipeline.py             Composable stage runner (Pipeline, run_analysis, EngineResult)
   present/                  Headless presentation layer (never imported by engine)
     explain.py              On-demand hover tooltips formatted from numeric BeatAttribution scores

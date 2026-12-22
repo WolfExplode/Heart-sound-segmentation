@@ -220,6 +220,7 @@ class DetectionResult:
     attributions: Dict[int, BeatAttribution] # keyed by Peak sample index
     state_probs: Optional[np.ndarray] = None # (T, 4) FrameNet probabilities of S1, systole, S2, diastole
     timeline: Optional[StateTimeline] = None # None with fewer than two beats
+    confidence: float = 0.0                  # how clearly FrameNet prefers the decoded labels to swapped ones
 
 
 # ─────────────────────────────────────────────────────────────────────────────

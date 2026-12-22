@@ -21,6 +21,15 @@ it reads the spectrogram at five time scales and scores S1, systole, S2 and dias
 network that scored lower on unseen hospitals and unseen children with the same training data. The papers' envelope inputs
 added little on top of the spectrogram, so they are not used.
 
+The model is two networks with averaged probabilities. The second is trained with S1 and S2 made louder or quieter at
+random, and with added background noise. Trained with each source left out in turn, it scored better than the plain
+recipe on unfamiliar children, home recordings and exercise, but worse on PhysioNet set B. The average beat the plain
+recipe on all five sources tried. Varying the heart rate, averaging weights over time, and sampling recordings more
+evenly did not help enough to keep.
+
+Four-fold scores barely show such differences, because every fold still holds recordings from each source. Leave whole
+sources out when judging a change meant for new devices.
+
 Earlier versions put decision trees and hand-weighted scores between FrameNet and the beats. The decoder in
 `pcg/engine/cycle_path.py` replaced them all and scores the same or better on unseen recordings.
 

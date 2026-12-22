@@ -161,7 +161,7 @@ def test_median_mad_mask_windowed_matches_per_point_loop():
 def test_chunked_frame_model_matches_single_pass(monkeypatch):
     from pcg.engine.models import frame_cnn
 
-    weights = frame_cnn.load_frame_weights()
+    weights = frame_cnn.load_networks()[0]
     spec = np.random.default_rng(2).standard_normal((9_001, weights["down0_w0"].shape[1])).astype(np.float32)
     whole = frame_cnn._state_logits_pass(spec, weights)
     monkeypatch.setattr(frame_cnn, "_CHUNK_FRAMES", 10 * frame_cnn.STRIDE)  # chunks narrower than their context
@@ -183,6 +183,26 @@ def test_a_beat_without_a_full_cycle_gets_the_usual_state_lengths():
     assert [s.width / 6 for s in before_silence[:3]] == pytest.approx([10, 20, 8], abs=1.0)
     assert before_silence[2].source == "nominal_s2"
     assert det.timeline.spans[-1].end <= det.timeline.n_samples
+
+
+def test_an_unsure_detector_raises_a_warning():
+    from pcg.engine.beats import detect_beats
+    from pcg.engine.defects import check_bpm_plausibility
+
+    states = np.array(([0] * 10 + [1] * 20 + [2] * 8 + [3] * 42) * 12)
+    signal = condition_signal(AudioSignal(np.random.default_rng(0).normal(0.0, 0.01, len(states) * 20), 2000))
+
+    def report(p_right: float, p_opposite: float):
+        probs = np.full((len(states), 4), (1.0 - p_right - p_opposite) / 2)
+        probs[np.arange(len(states)), states] = p_right
+        probs[np.arange(len(states)), (states + 2) % 4] = p_opposite
+        det = detect_beats(signal, probs)
+        assert det.confidence == pytest.approx(p_right - p_opposite, abs=0.02)
+        return check_bpm_plausibility(np.arange(1.0, 10.0), np.full(9, 75.0), 10.0, confidence=det.confidence)
+
+    assert not report(0.94, 0.02).failed
+    unsure = report(0.55, 0.41)
+    assert unsure.failed and "unsure" in unsure.reasons[0]
 
 
 def test_silent_s2_becomes_a_lone_s1_instead_of_a_measured_s2():
