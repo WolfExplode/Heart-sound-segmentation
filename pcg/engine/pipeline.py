@@ -4,8 +4,7 @@ Stage flow (strict DAG, zero side-effect mutation of earlier stage outputs):
   1. condition_signal(AudioSignal, cfg.signal)          -> ConditionedSignal
   2. predict_states(signal.spectrogram, weights)        -> state probabilities
   3. detect_beats(signal, state_probs, cfg.decoder)     -> DetectionResult
-  4. build_state_timeline(signal, detection, cfg.timeline) -> Optional[TimelineResult]
-  5. calculate_metrics(final_s1, ...) + check_bpm_plausibility + find_defects
+  4. calculate_metrics(detection.s1_peaks, ...) + check_bpm_plausibility + find_defects
 """
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ from .defects import Defect, check_bpm_plausibility, find_defects
 from .metrics import calculate_metrics
 from .models import load_frame_weights, predict_states
 from .signal import condition_signal
-from .timeline import StateTimeline, TimelineResult, build_state_timeline
 from .types import (
     AudioSignal,
     BeatAttribution,
@@ -29,11 +27,11 @@ from .types import (
     DetectionResult,
     MetricsResult,
     QualityReport,
+    StateTimeline,
 )
 
 STAGE_CONDITIONED = "conditioned"
 STAGE_DETECTED = "detected"
-STAGE_TIMELINE = "timeline"
 
 StageCallback = Callable[[str, Any], None]
 
@@ -44,7 +42,6 @@ class EngineResult:
 
     signal: ConditionedSignal
     detection: DetectionResult
-    timeline_result: Optional[TimelineResult]
     metrics: Optional[MetricsResult]
     quality: QualityReport
     defects: Tuple[Defect, ...]
@@ -56,18 +53,14 @@ class EngineResult:
 
     @property
     def timeline(self) -> Optional[StateTimeline]:
-        return self.timeline_result.timeline if self.timeline_result is not None else None
+        return self.detection.timeline
 
     @property
     def s1_peaks(self) -> np.ndarray:
-        if self.timeline_result is not None:
-            return self.timeline_result.s1_peaks
         return self.detection.s1_peaks
 
     @property
     def attributions(self) -> Dict[int, BeatAttribution]:
-        if self.timeline_result is not None:
-            return self.timeline_result.reconciled_attributions
         return self.detection.attributions
 
     @property
@@ -99,14 +92,6 @@ class Pipeline:
 
     def run_detection(self, signal: ConditionedSignal, cfg: EngineConfig = DEFAULT_CONFIG) -> DetectionResult:
         return detect_beats(signal, predict_states(signal.spectrogram, load_frame_weights()), cfg.decoder)
-
-    def run_timeline(
-        self,
-        signal: ConditionedSignal,
-        detection: DetectionResult,
-        cfg: EngineConfig = DEFAULT_CONFIG,
-    ) -> Optional[TimelineResult]:
-        return build_state_timeline(signal, detection, cfg.timeline)
 
     def run(
         self,
@@ -140,21 +125,11 @@ class Pipeline:
         detection = self.run_detection(signal, cfg)
         _emit(STAGE_DETECTED, detection)
 
-        _ui("Building canonical state timeline...")
-        timeline_result = self.run_timeline(signal, detection, cfg)
-        _emit(STAGE_TIMELINE, timeline_result)
-
-        final_s1 = timeline_result.s1_peaks if timeline_result is not None else detection.s1_peaks
-        reconciled = timeline_result.reconciled_attributions if timeline_result is not None else detection.attributions
-
         metrics: Optional[MetricsResult] = None
-        if len(final_s1) < 2:
+        if len(detection.s1_peaks) < 2:
             quality = QualityReport(failed=True, reasons=("fewer than 2 S1 peaks detected",))
         else:
-            metrics = calculate_metrics(
-                final_s1, signal.sample_rate, signal.duration_sec, cfg.metrics,
-                repaired_s1=timeline_result.timeline.repaired_s1_beats() if timeline_result is not None else None,
-            )
+            metrics = calculate_metrics(detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics)
             quality = check_bpm_plausibility(
                 metrics.bpm_times_raw if metrics is not None else np.empty(0),
                 metrics.instant_bpm_raw if metrics is not None else np.empty(0),
@@ -164,13 +139,13 @@ class Pipeline:
             if quality.failed:
                 logging.warning("BPM plausibility gate flagged run: %s", "; ".join(quality.reasons))
 
-        timeline = timeline_result.timeline if timeline_result is not None else None
-        defects = tuple(find_defects(timeline, reconciled, signal.sample_rate, signal.duration_sec, quality))
+        defects = tuple(find_defects(
+            detection.timeline, detection.attributions, signal.sample_rate, signal.duration_sec, quality,
+        ))
 
         return EngineResult(
             signal=signal,
             detection=detection,
-            timeline_result=timeline_result,
             metrics=metrics,
             quality=quality,
             defects=defects,

@@ -12,12 +12,13 @@ import numpy as np
 from scipy.signal import find_peaks, peak_prominences
 
 from pcg.engine.config import TimelineConfig
-from pcg.engine.math_utils import interp_linear, phase_durations
+from pcg.engine.math_utils import bpm_at_time, phase_durations
 from pcg.engine.physiology import cardiac_intervals
 from pcg.engine.pipeline import EngineResult
-from pcg.engine.types import PhaseCurves, StateSpan
+from pcg.engine.types import StateSpan
 
-from .explain import _fmt
+from .explain import _fmt, bpm_over_time
+from .traces import duration_curve
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class GapOverlayConfig:
     height_scale: float = 0.85
     min_prom_to_noise_floor: float = 6.0
     min_peak_distance_sec: float = 0.10
+    min_cycle_fraction: float = 0.70  # of an expected cycle: a shorter state is not a gap
 
 
 @dataclass(frozen=True)
@@ -46,7 +48,6 @@ class LargeGapWindow:
     n_sensitive_peaks: int
     sensitive_peaks_samples: Tuple[int, ...]
     first_sensitive_peak_sample: int
-    s1_right: Optional[int] = None
 
     def hover_text(self) -> str:
         return "\n".join([
@@ -123,29 +124,23 @@ def detect_sensitive_peaks_in_large_gap_windows(
 def find_gap_windows(
     spans: Sequence[StateSpan],
     n_samples: int,
-    bpm_prior_raster: Tuple[np.ndarray, np.ndarray],
-    fallback_bpm: float,
+    bpm_curve: Optional[Tuple[np.ndarray, np.ndarray]],
+    median_bpm: float,
     sample_rate: int,
     envelope: np.ndarray,
     *,
-    phase_curves: Optional[PhaseCurves] = None,
     noise_floor: Optional[np.ndarray] = None,
     gap_cfg: GapOverlayConfig = GapOverlayConfig(),
     timeline_cfg: TimelineConfig = TimelineConfig(),
 ) -> Tuple[List[LargeGapWindow], List[QuietWindow]]:
     if n_samples <= 0 or sample_rate <= 0:
         return [], []
-    t_r, bpm_r = bpm_prior_raster
-    if len(t_r) < 2 or len(t_r) != len(bpm_r):
-        return [], []
 
     sr = float(sample_rate)
     env_arr = np.asarray(envelope, dtype=np.float64)
     nf_arr = np.asarray(noise_floor, dtype=np.float64) if (noise_floor is not None and len(noise_floor) == len(env_arr)) else None
-    sys_t = phase_curves.systole_times if phase_curves is not None else None
-    sys_d = phase_curves.systole if phase_curves is not None else None
-    dia_t = phase_curves.diastole_times if phase_curves is not None else None
-    dia_d = phase_curves.diastole if phase_curves is not None else None
+    sys_t, sys_d = duration_curve(spans, sample_rate, "systole", timeline_cfg)
+    dia_t, dia_d = duration_curve(spans, sample_rate, "diastole", timeline_cfg)
 
     def _clears_floor(peaks: np.ndarray) -> bool:
         if gap_cfg.min_prom_to_noise_floor <= 0 or nf_arr is None or len(peaks) == 0:
@@ -163,12 +158,11 @@ def find_gap_windows(
             continue
         width = a1 - a0
         t_mid = 0.5 * (a0 + a1) / sr
-        bpm_val = interp_linear(t_mid, t_r, bpm_r)
-        bpm = float(bpm_val) if (bpm_val is not None and bpm_val > 0) else float(fallback_bpm)
+        bpm = bpm_at_time(t_mid, bpm_curve, median_bpm)
         ivs = cardiac_intervals(bpm, timeline_cfg)
         durs = phase_durations(t_mid, bpm, ivs, sys_t, sys_d, dia_t, dia_d)
         cyc0 = sum(max(1, round(sec * sr)) for sec in durs)
-        if width < max(4, int(round((1.0 - timeline_cfg.rebuild_max_scale_deviation) * max(1, cyc0)))):
+        if width < max(4, int(round(gap_cfg.min_cycle_fraction * max(1, cyc0)))):
             continue
 
         pk_sens = detect_sensitive_peaks_in_large_gap_windows(
@@ -209,7 +203,6 @@ def find_gap_windows(
             n_sensitive_peaks=int(in_reg.size),
             sensitive_peaks_samples=tuple(int(x) for x in in_reg.tolist()),
             first_sensitive_peak_sample=first_pk,
-            s1_right=sp.s1_next,
         ))
     return windows, quiet
 
@@ -220,20 +213,17 @@ def compute_gap_diagnostics(
     gap_cfg: GapOverlayConfig = GapOverlayConfig(),
     timeline_cfg: TimelineConfig = TimelineConfig(),
 ) -> Optional[GapDiagnostics]:
-    tl_res = result.timeline_result
-    if tl_res is None or not gap_cfg.enabled:
+    if result.timeline is None or not gap_cfg.enabled:
         return None
     env = result.signal.envelope
     sr = result.sample_rate
     nf = result.signal.noise_floor
     windows, quiet = find_gap_windows(
-        tl_res.timeline.real_spans(),
+        result.timeline.spans,
         len(env),
-        (tl_res.bpm_prior_times, tl_res.bpm_prior),
-        tl_res.fallback_bpm,
+        *bpm_over_time(result),
         sr,
         env,
-        phase_curves=tl_res.phase_curves_final,
         noise_floor=nf,
         gap_cfg=gap_cfg,
         timeline_cfg=timeline_cfg,

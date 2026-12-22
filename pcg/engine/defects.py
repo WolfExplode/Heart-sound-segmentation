@@ -1,6 +1,6 @@
 """Structural Defect checks and post-hoc BPM plausibility gate.
 
-All invariant checks operate on the canonical ``StateTimeline`` and post-repair
+All invariant checks operate on the canonical ``StateTimeline`` and the
 ``BeatAttribution`` records. Because ``StateTimeline.to_dense_labels()`` marks
 uncovered margins as ``STATE_UNKNOWN``, genuine label/span desyncs are still
 detected without emitting false-positive coverage defects on leading/trailing silence.
@@ -14,7 +14,6 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .config import QualityConfig
-from .timeline.model import StateTimeline
 from .types import (
     BeatAttribution,
     PeakType,
@@ -22,6 +21,7 @@ from .types import (
     STATE_LABELS_ENCODING,
     STATE_UNKNOWN,
     StateSpan,
+    StateTimeline,
 )
 
 KIND_OVERLAP = "overlap"
@@ -202,7 +202,7 @@ def find_defects(
     quality: QualityReport,
 ) -> List[Defect]:
     """Collect all structural invariant violations of one analysis run, sorted by time."""
-    spans = timeline.real_spans() if timeline is not None else []
+    spans = timeline.spans if timeline is not None else []
     out: List[Defect] = []
     if sample_rate > 0:
         out.extend(find_overlaps(spans, sample_rate))

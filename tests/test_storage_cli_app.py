@@ -87,7 +87,7 @@ def test_present_layer_formats_numeric_attributions():
     res = run_analysis(sig, cfg)
     assert res.ok
     reasons = explain_timeline(res, cfg.timeline)
-    assert len(reasons) == len(res.timeline.real_spans())
+    assert len(reasons) == len(res.timeline.spans)
     for attr in res.attributions.values():
         lines = format_beat_reasoning(attr)
         assert any("Verdict:" in ln for ln in lines)

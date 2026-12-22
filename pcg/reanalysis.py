@@ -69,7 +69,7 @@ def run_range(
     sig = AudioSignal(raw_audio.channel(channel), raw_audio.sample_rate)
     res = run_analysis(sig, cfg, progress_callback=progress)
     sr = float(res.sample_rate)
-    tl_spans = res.timeline.real_spans() if res.timeline is not None else []
+    tl_spans = res.timeline.spans if res.timeline is not None else ()
     sounds = an.from_states(
         [s.start / sr + offset for s in tl_spans],
         [s.end / sr + offset for s in tl_spans],

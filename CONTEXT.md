@@ -13,12 +13,10 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 2. **State probabilities (`pcg.engine.models`)**: FrameNet, a 1-D U-Net, gives every 10 ms frame a
    probability of S1, systole, S2 and diastole, `(T, 4)`.
 3. **Beat Detection (`pcg.engine.beats`, `pcg.engine.cycle_path`)**: finds the chain of S1 -> systole ->
-   S2 -> diastole cycles that best fits those probabilities while the tempo changes gradually, then drops
-   each S2 the envelope shows is inaudible.
-4. **State Timeline (`pcg.engine.timeline`)**: canonical non-overlapping `StateSpan`
-   partition (`S1`, `systole`, `S2`, `diastole`), transient envelope edge alignment,
-   and optional HF-noise repair with explicit beat provenance (`measured` vs `noise_repaired`).
-5. **Metrics & Defects (`pcg.engine.metrics`, `pcg.engine.defects`)**: single-clock BPM
+   S2 -> diastole cycles that best fits those probabilities while the tempo changes gradually. The start and
+   end of every sound in that chain become the canonical `StateTimeline`, and each S2 the envelope shows is
+   inaudible is marked `nominal_s2`.
+4. **Metrics & Defects (`pcg.engine.metrics`, `pcg.engine.defects`)**: single-clock BPM
    (blank across gaps), recovery window, HRV, and structural invariant verification.
 
 ## Domain Glossary
@@ -28,12 +26,11 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 - **Phonocardiogram (PCG)**: A chest-microphone recording of heart sounds, here usually from
   consumer equipment rather than clinical hardware.
 - **Peak**: A candidate heart sound at one instant, before any meaning is assigned.
-- **Beat**: A Peak confirmed as an `S1` or `S2`, with numeric attribution and provenance
-  (`measured` or `noise_repaired`). Every Beat is a Peak; not every Peak becomes a Beat.
+- **Beat**: A Peak confirmed as an `S1` or `S2`, with numeric attribution. Every Beat is a Peak; not every Peak becomes a Beat.
 - **Noise**: The verdict on a Peak that is not a heart sound. Distinct from a Noisy span and from
   measured background noise.
 - **State**: A half-open time span `[start, end)` carrying one cardiac meaning (`S1`, `systole`,
-  `S2`, `diastole`, or transient `unknown`). A Peak says "S1 at this instant"; a State says
+  `S2`, `diastole`). A Peak says "S1 at this instant"; a State says
   "S1 during this window".
 
 ### Heart sounds and the cardiac cycle
@@ -46,7 +43,7 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 - **Diastole**: S2 to the next S1. It shortens sharply as heart rate rises.
 - **Pair**: An S1 and the audible S2 of the same cycle.
 - **Lone S1**: An S1 whose S2 is inaudible. A valid outcome, not a degraded one. Its S2 State is placed
-  from expected timing with source `nominal_s2`; in an Annotation it is an S1 followed by an S1.
+  from the rhythm with source `nominal_s2`; in an Annotation it is an S1 followed by an S1.
 
 ### Results and ground truth
 

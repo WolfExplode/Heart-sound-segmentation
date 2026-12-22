@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pcg.engine import EngineConfig, StateSpan, StateTimeline
+from pcg.engine import EngineConfig
 from pcg.engine.config import MetricsConfig
 from pcg.engine.metrics import calculate_global_hrv_frequency, calculate_metrics, calculate_windowed_hrv
 
@@ -48,24 +48,12 @@ def test_detection_mistakes_do_not_inflate_hrv(damage):
     assert b["valid_interval_pct"] < a["valid_interval_pct"] == 100.0
 
 
-def test_repaired_beats_are_left_out():
-    rr = _noisy_rr(200)
-    rr[80:120] = 0.8  # noise repair interpolates perfectly even beats
-    peaks = _peaks(rr)
-    repaired = peaks[81:120]
-    hrv = calculate_windowed_hrv(peaks, SR, repaired_s1=repaired)
-    inside = np.argmin(np.abs(hrv.time - peaks[100] / SR))
-    assert np.isnan(hrv.rmssdc[inside]) and np.isnan(hrv.sdnn[inside])
-    assert np.isfinite(hrv.rmssdc[0]) and np.isfinite(hrv.rmssdc[-1])
-    assert _summary(peaks, repaired_s1=repaired)["valid_interval_pct"] == pytest.approx(80.0)
-
-
 def test_unusable_recording_reports_no_hrv():
     rr = np.tile([0.5, 1.1], 60)
     peaks = _peaks(rr)
-    assert calculate_windowed_hrv(peaks, SR, repaired_s1=peaks).empty
-    summary = _summary(peaks, repaired_s1=peaks)
-    assert "avg_rmssdc" not in summary and summary["valid_interval_pct"] == 0.0
+    assert calculate_windowed_hrv(peaks, SR).empty
+    summary = _summary(peaks)
+    assert "avg_rmssdc" not in summary and summary["valid_interval_pct"] < 10.0
 
 
 @pytest.mark.parametrize("freq,band", [(0.02, "vlf_power"), (0.10, "lf_power"), (0.25, "hf_power")])
@@ -90,14 +78,6 @@ def test_five_minute_powers_reach_the_summary():
     summary = _summary(_peaks(_noisy_rr(500)))
     assert {"global_lf_power", "global_hf_power", "global_lf_hf_ratio"} <= summary.keys()
     assert all(np.isscalar(v) for v in summary.values())
-
-
-def test_timeline_separates_repaired_from_measured_s1():
-    tl = StateTimeline(n_samples=100, sample_rate=100, spans=[
-        StateSpan(0, 10, "S1", s1=5), StateSpan(50, 60, "S1", s1=50, source="noise_repaired"),
-    ])
-    assert tl.s1_beats().tolist() == [5, 50]
-    assert tl.repaired_s1_beats().tolist() == [50]
 
 
 def test_hrv_settings_round_trip():

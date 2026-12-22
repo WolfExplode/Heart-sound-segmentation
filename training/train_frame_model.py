@@ -209,7 +209,8 @@ def _beat_f1(records: Sequence[Dict], probs: Sequence[np.ndarray], tol: float = 
     for rec, p in zip(records, probs):
         decoded = decode_cycles(np.log(np.maximum(p, 1e-12)), frame_rate, DEFAULT_CONFIG.decoder)
         windows = [tuple(w) for w in rec["windows"].tolist()]
-        for total, truth, frames in zip(totals, (rec["gt_s1"], rec["gt_s2"]), decoded):
+        centers = decoded.reshape(-1, 2, 2).mean(axis=2).T  # S1, then S2
+        for total, truth, frames in zip(totals, (rec["gt_s1"], rec["gt_s2"]), centers):
             found = filter_to_windows((frames[np.isfinite(frames)] / frame_rate).tolist(), windows)
             for k, v in score_file(truth.tolist(), found, [], (tol,))[tol].items():
                 total[k] += v

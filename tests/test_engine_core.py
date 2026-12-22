@@ -64,12 +64,12 @@ def test_signal_conditioning_computes_immutable_spectrogram_up_front():
 
 def test_state_timeline_unknown_margins_eliminate_spurious_coverage_defects():
     spans = [
-        StateSpan(100, 140, "S1", s1=120, s2=280, s1_next=500),
-        StateSpan(140, 260, "systole", s1=120, s2=280, s1_next=500),
-        StateSpan(260, 300, "S2", s1=120, s2=280, s1_next=500),
-        StateSpan(300, 500, "diastole", s1=120, s2=280, s1_next=500),
+        StateSpan(100, 140, "S1"),
+        StateSpan(140, 260, "systole"),
+        StateSpan(260, 300, "S2"),
+        StateSpan(300, 500, "diastole"),
     ]
-    tl = StateTimeline(n_samples=700, sample_rate=600, spans=spans)
+    tl = StateTimeline(n_samples=700, sample_rate=600, spans=tuple(spans))
     dense = tl.to_dense_labels()
     assert np.all(dense[:100] == STATE_UNKNOWN)
     assert np.all(dense[100:140] == STATE_S1)
@@ -95,7 +95,10 @@ def test_pipeline_end_to_end():
     assert abs(res.metrics.bpm_summary["max_bpm"] - 78.0) < 12.0
     assert res.detection.state_probs.shape == (len(res.signal.spectrogram), 4)
     assert all(attr.s1_prob + attr.s2_prob > 0.5 for attr in res.attributions.values())
-    # Verify zero structural defects even with HF noise repair active
+    # No structural defects, and beats found through the burst of noise
+    assert all(np.abs(res.s1_peaks / res.sample_rate - t).min() < 0.1 for t in s1_times if 8.0 < t < 9.5)
+    spans = res.timeline.spans
+    assert all(a.end == b.start for a, b in zip(spans, spans[1:]))
     structural = [d for d in res.defects if d.kind in (KIND_OVERLAP, KIND_SEQUENCE, KIND_COVERAGE, KIND_PEAK_STATE)]
     assert structural == []
 
@@ -112,25 +115,6 @@ def test_gaussian_kernel_smooth_matches_dense_sum():
     ws = w.sum(axis=1)
     dense = np.where(ws <= 1e-12, y.mean(), (w @ y) / np.where(ws <= 1e-12, 1.0, ws))
     np.testing.assert_allclose(gaussian_kernel_smooth(t_eval, t, y, 1.0), dense, rtol=1e-12, atol=1e-9)
-
-
-def test_intersects_any_matches_linear_scan():
-    from pcg.engine.timeline.repair import intersects_any, merge_sorted_intervals, spans_intersect
-
-    rng = np.random.default_rng(5)
-    n = 100_000
-    starts = rng.integers(-500, n + 500, 300)
-    merged = merge_sorted_intervals([(int(a), int(a + rng.integers(1, 400))) for a in starts])
-
-    def linear(lo, hi):
-        return any(
-            min(n, b) > max(0, a) and spans_intersect(lo, hi, max(0, a), min(n, b)) for a, b in merged
-        )
-
-    for lo in rng.integers(-1000, n + 1000, 3000):
-        hi = int(lo + rng.integers(0, 2000))
-        assert intersects_any(int(lo), hi, merged, n) == linear(int(lo), hi)
-    assert intersects_any(10, 20, [], n) is False
 
 
 def test_prominent_peaks_matches_scipy_find_peaks():
@@ -184,6 +168,23 @@ def test_chunked_frame_model_matches_single_pass(monkeypatch):
     np.testing.assert_allclose(frame_cnn.state_logits(spec, weights), whole, atol=1e-4)
 
 
+def test_a_beat_without_a_full_cycle_gets_the_usual_state_lengths():
+    from pcg.engine.beats import detect_beats
+
+    cycle = [0] * 10 + [1] * 20 + [2] * 8 + [3] * 42
+    states = np.array([3] * 20 + cycle * 5 + [3] * 400 + cycle * 5)  # four seconds of silence in the middle
+    probs = np.full((len(states), 4), 0.03)
+    probs[np.arange(len(states)), states] = 0.91
+    noise = np.random.default_rng(0).normal(0.0, 0.01, len(states) * 20).astype(np.float32)
+    det = detect_beats(condition_signal(AudioSignal(noise, 2000)), probs)
+    assert len(det.s1_peaks) == 10
+    before_silence = det.timeline.spans[16:20]
+    assert [s.state for s in before_silence] == ["S1", "systole", "S2", "diastole"]
+    assert [s.width / 6 for s in before_silence[:3]] == pytest.approx([10, 20, 8], abs=1.0)
+    assert before_silence[2].source == "nominal_s2"
+    assert det.timeline.spans[-1].end <= det.timeline.n_samples
+
+
 def test_silent_s2_becomes_a_lone_s1_instead_of_a_measured_s2():
     sr, duration = 2000, 40.0
     x = np.random.default_rng(0).normal(0.0, 0.002, int(sr * duration))
@@ -198,7 +199,7 @@ def test_silent_s2_becomes_a_lone_s1_instead_of_a_measured_s2():
         if not 15.0 < s1 < 25.0:
             burst(s1 + 0.3, 90.0, 0.35)
     res = run_analysis(AudioSignal(x.astype(np.float32), sr))
-    s2 = [s for s in res.timeline.real_spans() if s.state == "S2"]
+    s2 = [s for s in res.timeline.spans if s.state == "S2"]
     silent = {s.source for s in s2 if 15.5 < s.center / res.sample_rate < 24.5}
     heard = {s.source for s in s2 if 2.0 < s.center / res.sample_rate < 14.0}
     assert silent == {"nominal_s2"} and heard == {"measured"}

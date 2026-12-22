@@ -12,7 +12,7 @@ def test_round_trip_flat_dict():
     flat = DEFAULT_CONFIG.to_dict()
     assert "signal.target_sample_rate" in flat
     assert "decoder.min_rr_sec" in flat
-    assert "timeline.enable_noise_repair" in flat
+    assert "timeline.sound_nominal_sec" in flat
     assert EngineConfig.from_dict(flat) == DEFAULT_CONFIG
 
 
@@ -20,15 +20,15 @@ def test_bare_and_dotted_overrides():
     cfg = EngineConfig.from_dict({
         "analysis_start_sec": 2.5,
         "decoder.min_rr_sec": 0.22,
-        "timeline": {"enable_noise_repair": False},
+        "timeline": {"sound_nominal_sec": 0.09},
     })
     assert cfg.signal.analysis_start_sec == 2.5
     assert cfg.decoder.min_rr_sec == 0.22
-    assert cfg.timeline.enable_noise_repair is False
+    assert cfg.timeline.sound_nominal_sec == 0.09
     # Untouched defaults preserved
     assert cfg.signal.target_sample_rate == SignalConfig().target_sample_rate
     assert cfg.decoder.tempo_weight == DecoderConfig().tempo_weight
-    assert cfg.timeline.sound_nominal_sec == TimelineConfig().sound_nominal_sec
+    assert cfg.timeline.sound_min_sec == TimelineConfig().sound_min_sec
 
 
 def test_unknown_key_warns_without_crashing(caplog):

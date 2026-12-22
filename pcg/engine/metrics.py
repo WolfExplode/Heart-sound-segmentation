@@ -38,21 +38,16 @@ class _RrSeries:
     valid: np.ndarray
 
 
-def _rr_series(
-    s1_peaks: np.ndarray, sample_rate: int, repaired_s1: Optional[np.ndarray], cfg: MetricsConfig,
-) -> _RrSeries:
-    """Mark intervals usable for HRV: both beats measured, plausible length, close to the local median.
+def _rr_series(s1_peaks: np.ndarray, sample_rate: int, cfg: MetricsConfig) -> _RrSeries:
+    """Mark intervals usable for HRV: plausible length, close to the local median.
 
-    One missed, extra or interpolated beat changes RMSSD far more than real variability does,
+    One missed or extra beat changes RMSSD far more than real variability does,
     so such intervals are excluded instead of being averaged in.
     """
     peaks = np.asarray(s1_peaks, dtype=np.float64)
     t = peaks / float(sample_rate)
     rr = np.diff(t)
     valid = (rr >= cfg.hrv_min_rr_sec) & (rr <= cfg.hrv_max_rr_sec)
-    if repaired_s1 is not None and len(repaired_s1):
-        measured = ~np.isin(peaks, np.asarray(repaired_s1, dtype=np.float64))
-        valid &= measured[:-1] & measured[1:]
     idx = np.flatnonzero(valid)
     if len(idx):
         local = median_filter(rr[idx], size=11, mode="nearest")
@@ -98,8 +93,6 @@ def calculate_windowed_hrv(
     s1_peaks: np.ndarray,
     sample_rate: int,
     cfg: MetricsConfig = MetricsConfig(),
-    *,
-    repaired_s1: Optional[np.ndarray] = None,
 ) -> WindowedHrv:
     """Sliding HRV; windows without enough clean intervals are NaN rather than misleading."""
     win = int(cfg.hrv_window_size_beats)
@@ -107,7 +100,7 @@ def calculate_windowed_hrv(
     if len(s1_peaks) <= win or sample_rate <= 0:
         return _empty_hrv()
 
-    rr = _rr_series(s1_peaks, sample_rate, repaired_s1, cfg)
+    rr = _rr_series(s1_peaks, sample_rate, cfg)
     starts = np.arange(0, len(rr.rr_ms) - win + 1, step)
     # LF needs about two minutes of data, far longer than the beat window at exercise heart rates.
     freq_sec = float(cfg.hrv_frequency_window_sec)
@@ -150,13 +143,11 @@ def calculate_global_hrv_frequency(
     s1_peaks: np.ndarray,
     sample_rate: int,
     cfg: MetricsConfig = MetricsConfig(),
-    *,
-    repaired_s1: Optional[np.ndarray] = None,
 ) -> Optional[Dict[str, float]]:
     """Band powers averaged over the recording's clean five-minute segments."""
     if len(s1_peaks) < 2 or sample_rate <= 0:
         return None
-    rr = _rr_series(s1_peaks, sample_rate, repaired_s1, cfg)
+    rr = _rr_series(s1_peaks, sample_rate, cfg)
     first, last = float(rr.start[0]), float(rr.end[-1])
     if last - first < cfg.hrv_global_min_duration_sec:
         return None
@@ -241,15 +232,11 @@ def calculate_metrics(
     cfg: MetricsConfig = MetricsConfig(),
     *,
     apply_mad_filter: bool = True,
-    repaired_s1: Optional[np.ndarray] = None,
 ) -> Optional[MetricsResult]:
     """Compute unified BPM raster, recovery window, and HRV from final S1 beats.
 
     The BPM raster is NaN across stretches without beats, so nothing downstream can mistake a
     line drawn over missing data for a measurement.
-
-    *repaired_s1* lists the beats interpolated by noise repair: they carry BPM through a noisy
-    stretch, but hold no real beat-to-beat timing, so HRV leaves them out.
     """
     peaks = np.asarray(s1_peaks, dtype=np.int64)
     if len(peaks) < 2 or sample_rate <= 0:
@@ -284,9 +271,9 @@ def calculate_metrics(
 
     peak_t, rec_end = find_recovery_window(t_grid, smoothed_bpm, cfg)
 
-    whrv = calculate_windowed_hrv(peaks, sample_rate, cfg, repaired_s1=repaired_s1)
+    whrv = calculate_windowed_hrv(peaks, sample_rate, cfg)
     gfreq = (
-        calculate_global_hrv_frequency(peaks, sample_rate, cfg, repaired_s1=repaired_s1)
+        calculate_global_hrv_frequency(peaks, sample_rate, cfg)
         if cfg.enable_hrv_frequency_domain else None
     )
 
@@ -295,7 +282,7 @@ def calculate_metrics(
         hrv_summary["avg_bpm"] = float(np.mean(smoothed_at_beats))
         hrv_summary["min_bpm"] = float(np.min(smoothed_at_beats))
         hrv_summary["max_bpm"] = float(np.max(smoothed_at_beats))
-        hrv_summary["valid_interval_pct"] = 100.0 * float(np.mean(_rr_series(peaks, sample_rate, repaired_s1, cfg).valid))
+        hrv_summary["valid_interval_pct"] = 100.0 * float(np.mean(_rr_series(peaks, sample_rate, cfg).valid))
     if not whrv.empty:
         hrv_summary["avg_rmssdc"] = _nanmean(whrv.rmssdc)
         hrv_summary["avg_sdnn"] = _nanmean(whrv.sdnn)

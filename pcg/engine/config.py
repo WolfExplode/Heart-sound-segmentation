@@ -1,7 +1,7 @@
 """Typed, stage-scoped frozen configuration for the PCG analysis engine.
 
 Every stage accepts only its own small config dataclass (e.g. ``SignalConfig``,
-``DecoderConfig``, ``TimelineConfig``) rather than an untyped global dictionary.
+``DecoderConfig``, ``MetricsConfig``) rather than an untyped global dictionary.
 A single flat-dict codec (``EngineConfig.from_dict`` / ``to_dict``) bridges
 losslessly to saved Analysis JSON manifests and CLI/benchmark overrides.
 """
@@ -77,7 +77,7 @@ class DecoderConfig:
 
 @dataclass(frozen=True)
 class TimelineConfig:
-    """Physiological priors, transient boundary alignment, and HF-noise repair."""
+    """Expected timings and duration-curve cleaning, for display only: detection uses none of these."""
 
     # Weissler ejection-time and sound duration bounds
     weissler_ref_et_ms: float = 320.0
@@ -90,25 +90,12 @@ class TimelineConfig:
     min_diastole_nominal_frac: float = 0.35
     sound_min_sec: float = 0.030
     sound_nominal_sec: float = 0.080
-    sound_max_sec: float = 0.120
-
-    # Transient envelope boundary painting
-    edge_alpha: float = 0.03
-    edge_super_gaussian_n: float = 4.0
-    clamp_midpoints: bool = True
 
     # Phase-curve cleaning
     phase_outlier_window_sec: float = 10.0
     phase_outlier_mad_k: float = 2.0
     phase_duration_clamp_min_sec: float = 0.02
     phase_duration_clamp_max_sec: float = 3.0
-
-    # HF-noise repair & safeguard
-    enable_noise_repair: bool = True
-    use_frequent_noise_guard: bool = True
-    noise_repair_guard_min_s1: int = 8
-    noise_repair_guard_overlap_frac: float = 0.25
-    rebuild_max_scale_deviation: float = 0.30
 
 
 @dataclass(frozen=True)

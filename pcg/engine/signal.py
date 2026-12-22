@@ -37,7 +37,7 @@ except ImportError:  # pragma: no cover
 from .config import SignalConfig
 from .types import AudioSignal, ConditionedSignal, NoiseSegment
 
-_NO_NOISE_ENVELOPE = "High-frequency noise envelope failed; continuing without noise removal or repair: %s"
+_NO_NOISE_ENVELOPE = "High-frequency noise envelope failed; continuing without noise removal: %s"
 
 
 def _hilbert_envelope(x: np.ndarray) -> np.ndarray:

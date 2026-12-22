@@ -276,7 +276,7 @@ def build(
 
         res = run_analysis(signal_in, cfg, progress_callback=_prog)
         offset = audio.time_offset_sec(cfg.signal.analysis_start_sec, res.sample_rate)
-        raw_spans = res.timeline.real_spans() if res.timeline is not None else []
+        raw_spans = res.timeline.spans if res.timeline is not None else ()
         span_reasons = explain_timeline(res, cfg.timeline)
         segs = state_segments_from_timeline(raw_spans, res.sample_rate, span_reasons)
         gap_diag = compute_gap_diagnostics(res, timeline_cfg=cfg.timeline)

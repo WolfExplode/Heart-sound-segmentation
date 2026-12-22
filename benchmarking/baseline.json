@@ -4,9 +4,9 @@
     "failed": 0,
     "bpm": {
       "windows": 2956,
-      "median_error": 0.351,
-      "within_5bpm_pct": 99.526,
-      "mean_file_within_5bpm_pct": 98.905
+      "median_error": 0.436,
+      "within_5bpm_pct": 99.459,
+      "mean_file_within_5bpm_pct": 98.733
     },
     "warnings": {
       "flagged": 11,
@@ -21,49 +21,49 @@
     },
     "s1": {
       "0.06": {
-        "tp": 57628,
-        "fn": 138,
-        "fp": 104,
-        "flip": 25,
-        "se": 99.761,
-        "ppv": 99.82,
-        "f1": 99.79,
-        "mean_file_f1": 99.564,
+        "tp": 57611,
+        "fn": 155,
+        "fp": 119,
+        "flip": 34,
+        "se": 99.732,
+        "ppv": 99.794,
+        "f1": 99.763,
+        "mean_file_f1": 99.536,
         "worst_file_f1": 91.667
       },
       "0.1": {
-        "tp": 57672,
-        "fn": 94,
-        "fp": 60,
-        "flip": 28,
-        "se": 99.837,
-        "ppv": 99.896,
-        "f1": 99.867,
-        "mean_file_f1": 99.677,
+        "tp": 57661,
+        "fn": 105,
+        "fp": 69,
+        "flip": 38,
+        "se": 99.818,
+        "ppv": 99.88,
+        "f1": 99.849,
+        "mean_file_f1": 99.66,
         "worst_file_f1": 91.667
       }
     },
     "s2": {
       "0.06": {
-        "tp": 57291,
-        "fn": 436,
-        "fp": 403,
-        "flip": 13,
-        "se": 99.245,
-        "ppv": 99.301,
-        "f1": 99.273,
-        "mean_file_f1": 99.056,
+        "tp": 57249,
+        "fn": 478,
+        "fp": 432,
+        "flip": 23,
+        "se": 99.172,
+        "ppv": 99.251,
+        "f1": 99.211,
+        "mean_file_f1": 98.996,
         "worst_file_f1": 87.5
       },
       "0.1": {
-        "tp": 57544,
-        "fn": 183,
-        "fp": 150,
-        "flip": 24,
-        "se": 99.683,
-        "ppv": 99.74,
-        "f1": 99.711,
-        "mean_file_f1": 99.55,
+        "tp": 57530,
+        "fn": 197,
+        "fp": 151,
+        "flip": 37,
+        "se": 99.659,
+        "ppv": 99.738,
+        "f1": 99.698,
+        "mean_file_f1": 99.547,
         "worst_file_f1": 91.667
       }
     },
@@ -76,7 +76,7 @@
     "failed": 0,
     "bpm": {
       "windows": 631,
-      "median_error": 0.369,
+      "median_error": 0.46,
       "within_5bpm_pct": 99.049,
       "mean_file_within_5bpm_pct": 96.376
     },
@@ -93,49 +93,49 @@
     },
     "s1": {
       "0.06": {
-        "tp": 11676,
-        "fn": 54,
-        "fp": 41,
-        "flip": 13,
-        "se": 99.54,
-        "ppv": 99.65,
-        "f1": 99.595,
-        "mean_file_f1": 99.016,
+        "tp": 11674,
+        "fn": 56,
+        "fp": 42,
+        "flip": 14,
+        "se": 99.523,
+        "ppv": 99.642,
+        "f1": 99.582,
+        "mean_file_f1": 99.014,
         "worst_file_f1": 91.667
       },
       "0.1": {
-        "tp": 11690,
-        "fn": 40,
-        "fp": 27,
-        "flip": 14,
-        "se": 99.659,
-        "ppv": 99.77,
-        "f1": 99.714,
-        "mean_file_f1": 99.172,
+        "tp": 11688,
+        "fn": 42,
+        "fp": 28,
+        "flip": 16,
+        "se": 99.642,
+        "ppv": 99.761,
+        "f1": 99.701,
+        "mean_file_f1": 99.17,
         "worst_file_f1": 91.667
       }
     },
     "s2": {
       "0.06": {
-        "tp": 11612,
-        "fn": 104,
-        "fp": 95,
-        "flip": 5,
-        "se": 99.112,
-        "ppv": 99.189,
-        "f1": 99.15,
-        "mean_file_f1": 98.454,
+        "tp": 11606,
+        "fn": 110,
+        "fp": 99,
+        "flip": 6,
+        "se": 99.061,
+        "ppv": 99.154,
+        "f1": 99.108,
+        "mean_file_f1": 98.42,
         "worst_file_f1": 87.5
       },
       "0.1": {
-        "tp": 11670,
-        "fn": 46,
-        "fp": 37,
-        "flip": 10,
-        "se": 99.607,
-        "ppv": 99.684,
-        "f1": 99.646,
-        "mean_file_f1": 99.248,
+        "tp": 11667,
+        "fn": 49,
+        "fp": 38,
+        "flip": 12,
+        "se": 99.582,
+        "ppv": 99.675,
+        "f1": 99.629,
+        "mean_file_f1": 99.252,
         "worst_file_f1": 91.667
       }
     }
@@ -145,7 +145,7 @@
     "failed": 0,
     "bpm": {
       "windows": 521,
-      "median_error": 0.39,
+      "median_error": 0.459,
       "within_5bpm_pct": 99.04,
       "mean_file_within_5bpm_pct": 95.847
     },
@@ -162,49 +162,49 @@
     },
     "s1": {
       "0.06": {
-        "tp": 9373,
-        "fn": 44,
-        "fp": 33,
-        "flip": 12,
-        "se": 99.533,
-        "ppv": 99.649,
-        "f1": 99.591,
-        "mean_file_f1": 99.06,
+        "tp": 9371,
+        "fn": 46,
+        "fp": 34,
+        "flip": 13,
+        "se": 99.512,
+        "ppv": 99.638,
+        "f1": 99.575,
+        "mean_file_f1": 99.057,
         "worst_file_f1": 91.667
       },
       "0.1": {
-        "tp": 9385,
-        "fn": 32,
-        "fp": 21,
-        "flip": 13,
-        "se": 99.66,
-        "ppv": 99.777,
-        "f1": 99.718,
-        "mean_file_f1": 99.179,
+        "tp": 9383,
+        "fn": 34,
+        "fp": 22,
+        "flip": 15,
+        "se": 99.639,
+        "ppv": 99.766,
+        "f1": 99.702,
+        "mean_file_f1": 99.176,
         "worst_file_f1": 91.667
       }
     },
     "s2": {
       "0.06": {
-        "tp": 9323,
-        "fn": 84,
-        "fp": 76,
-        "flip": 3,
-        "se": 99.107,
-        "ppv": 99.191,
-        "f1": 99.149,
-        "mean_file_f1": 98.363,
+        "tp": 9319,
+        "fn": 88,
+        "fp": 78,
+        "flip": 4,
+        "se": 99.065,
+        "ppv": 99.17,
+        "f1": 99.117,
+        "mean_file_f1": 98.339,
         "worst_file_f1": 87.5
       },
       "0.1": {
-        "tp": 9368,
-        "fn": 39,
-        "fp": 31,
-        "flip": 8,
-        "se": 99.585,
-        "ppv": 99.67,
-        "f1": 99.628,
-        "mean_file_f1": 99.11,
+        "tp": 9365,
+        "fn": 42,
+        "fp": 32,
+        "flip": 10,
+        "se": 99.554,
+        "ppv": 99.659,
+        "f1": 99.606,
+        "mean_file_f1": 99.116,
         "worst_file_f1": 91.667
       }
     }
@@ -214,66 +214,66 @@
     "failed": 0,
     "bpm": {
       "windows": 1154,
-      "median_error": 0.749,
-      "within_5bpm_pct": 97.747,
-      "mean_file_within_5bpm_pct": 97.573
+      "median_error": 0.733,
+      "within_5bpm_pct": 97.834,
+      "mean_file_within_5bpm_pct": 97.703
     },
     "warnings": {
-      "flagged": 67,
+      "flagged": 84,
       "poor_s1": 44,
-      "poor_s1_flagged": 19
+      "poor_s1_flagged": 22
     },
     "swaps": {
       "windows": 1151,
-      "swapped": 29,
-      "swapped_pct": 2.52,
-      "files_affected": 29
+      "swapped": 28,
+      "swapped_pct": 2.433,
+      "files_affected": 28
     },
     "s1": {
       "0.06": {
-        "tp": 14570,
-        "fn": 570,
-        "fp": 519,
-        "flip": 337,
-        "se": 96.235,
-        "ppv": 96.56,
-        "f1": 96.397,
-        "mean_file_f1": 94.344,
+        "tp": 14584,
+        "fn": 556,
+        "fp": 499,
+        "flip": 334,
+        "se": 96.328,
+        "ppv": 96.692,
+        "f1": 96.509,
+        "mean_file_f1": 94.418,
         "worst_file_f1": 0.0
       },
       "0.1": {
-        "tp": 14648,
-        "fn": 492,
-        "fp": 441,
-        "flip": 355,
-        "se": 96.75,
-        "ppv": 97.077,
-        "f1": 96.914,
-        "mean_file_f1": 94.833,
+        "tp": 14649,
+        "fn": 491,
+        "fp": 434,
+        "flip": 347,
+        "se": 96.757,
+        "ppv": 97.123,
+        "f1": 96.939,
+        "mean_file_f1": 94.829,
         "worst_file_f1": 0.0
       }
     },
     "s2": {
       "0.06": {
-        "tp": 14400,
-        "fn": 572,
-        "fp": 550,
-        "flip": 339,
-        "se": 96.18,
-        "ppv": 96.321,
-        "f1": 96.25,
-        "mean_file_f1": 94.066,
+        "tp": 14414,
+        "fn": 558,
+        "fp": 515,
+        "flip": 344,
+        "se": 96.273,
+        "ppv": 96.55,
+        "f1": 96.411,
+        "mean_file_f1": 94.186,
         "worst_file_f1": 0.0
       },
       "0.1": {
-        "tp": 14481,
-        "fn": 491,
-        "fp": 469,
-        "flip": 347,
-        "se": 96.721,
-        "ppv": 96.863,
-        "f1": 96.792,
-        "mean_file_f1": 94.658,
+        "tp": 14472,
+        "fn": 500,
+        "fp": 457,
+        "flip": 351,
+        "se": 96.66,
+        "ppv": 96.939,
+        "f1": 96.799,
+        "mean_file_f1": 94.662,
         "worst_file_f1": 0.0
       }
     }
@@ -284,8 +284,8 @@
     "bpm": {
       "windows": 1841,
       "median_error": 0.443,
-      "within_5bpm_pct": 96.958,
-      "mean_file_within_5bpm_pct": 96.722
+      "within_5bpm_pct": 97.175,
+      "mean_file_within_5bpm_pct": 96.943
     },
     "warnings": {
       "flagged": 78,
@@ -300,64 +300,64 @@
     },
     "s1": {
       "0.06": {
-        "tp": 19677,
-        "fn": 881,
-        "fp": 1127,
-        "flip": 175,
-        "se": 95.715,
-        "ppv": 94.583,
-        "f1": 95.145,
-        "mean_file_f1": 95.468,
-        "worst_file_f1": 8.889
+        "tp": 19693,
+        "fn": 865,
+        "fp": 1096,
+        "flip": 172,
+        "se": 95.792,
+        "ppv": 94.728,
+        "f1": 95.257,
+        "mean_file_f1": 95.594,
+        "worst_file_f1": 8.955
       },
       "0.1": {
-        "tp": 19970,
-        "fn": 588,
-        "fp": 834,
-        "flip": 199,
-        "se": 97.14,
-        "ppv": 95.991,
-        "f1": 96.562,
-        "mean_file_f1": 96.792,
+        "tp": 19976,
+        "fn": 582,
+        "fp": 813,
+        "flip": 193,
+        "se": 97.169,
+        "ppv": 96.089,
+        "f1": 96.626,
+        "mean_file_f1": 96.845,
         "worst_file_f1": 12.069
       }
     },
     "s2": {
       "0.06": {
-        "tp": 18697,
-        "fn": 1859,
-        "fp": 1912,
-        "flip": 426,
-        "se": 90.956,
-        "ppv": 90.722,
-        "f1": 90.839,
-        "mean_file_f1": 91.285,
+        "tp": 18676,
+        "fn": 1880,
+        "fp": 1913,
+        "flip": 425,
+        "se": 90.854,
+        "ppv": 90.709,
+        "f1": 90.781,
+        "mean_file_f1": 91.201,
         "worst_file_f1": 0.0
       },
       "0.1": {
-        "tp": 19273,
-        "fn": 1283,
-        "fp": 1336,
-        "flip": 441,
-        "se": 93.759,
-        "ppv": 93.517,
-        "f1": 93.638,
-        "mean_file_f1": 93.946,
+        "tp": 19240,
+        "fn": 1316,
+        "fp": 1349,
+        "flip": 445,
+        "se": 93.598,
+        "ppv": 93.448,
+        "f1": 93.523,
+        "mean_file_f1": 93.85,
         "worst_file_f1": 0.0
       }
     },
     "by_set": {
       "a": {
-        "s1": 99.49,
-        "s2": 98.479
+        "s1": 99.5,
+        "s2": 98.534
       },
       "c": {
-        "s1": 95.971,
+        "s1": 96.053,
         "s2": 93.626
       },
       "f": {
-        "s1": 87.096,
-        "s2": 77.593
+        "s1": 87.32,
+        "s2": 76.843
       }
     }
   },
@@ -366,9 +366,9 @@
     "failed": 0,
     "bpm": {
       "windows": 91,
-      "median_error": 0.886,
-      "within_5bpm_pct": 95.604,
-      "mean_file_within_5bpm_pct": 95.506
+      "median_error": 0.958,
+      "within_5bpm_pct": 97.802,
+      "mean_file_within_5bpm_pct": 97.753
     },
     "warnings": {
       "flagged": 6,
@@ -383,25 +383,25 @@
     },
     "s1": {
       "0.06": {
-        "tp": 688,
-        "fn": 142,
+        "tp": 687,
+        "fn": 143,
         "fp": 167,
-        "flip": 119,
-        "se": 82.892,
-        "ppv": 80.468,
-        "f1": 81.662,
-        "mean_file_f1": 84.636,
+        "flip": 118,
+        "se": 82.771,
+        "ppv": 80.445,
+        "f1": 81.591,
+        "mean_file_f1": 84.896,
         "worst_file_f1": 0.0
       },
       "0.1": {
         "tp": 695,
         "fn": 135,
-        "fp": 160,
-        "flip": 121,
+        "fp": 159,
+        "flip": 119,
         "se": 83.735,
-        "ppv": 81.287,
-        "f1": 82.493,
-        "mean_file_f1": 85.553,
+        "ppv": 81.382,
+        "f1": 82.542,
+        "mean_file_f1": 85.599,
         "worst_file_f1": 0.0
       }
     }
@@ -411,9 +411,9 @@
     "failed": 0,
     "bpm": {
       "windows": 4616,
-      "median_error": 0.323,
-      "within_5bpm_pct": 99.567,
-      "mean_file_within_5bpm_pct": 99.646
+      "median_error": 0.373,
+      "within_5bpm_pct": 99.653,
+      "mean_file_within_5bpm_pct": 99.716
     },
     "warnings": {
       "flagged": 0,
@@ -428,26 +428,26 @@
     },
     "s1": {
       "0.06": {
-        "tp": 77739,
-        "fn": 724,
-        "fp": 577,
-        "flip": 148,
-        "se": 99.077,
-        "ppv": 99.263,
-        "f1": 99.17,
-        "mean_file_f1": 99.266,
-        "worst_file_f1": 87.33
+        "tp": 77813,
+        "fn": 650,
+        "fp": 502,
+        "flip": 136,
+        "se": 99.172,
+        "ppv": 99.359,
+        "f1": 99.265,
+        "mean_file_f1": 99.361,
+        "worst_file_f1": 87.434
       },
       "0.1": {
-        "tp": 78032,
-        "fn": 431,
-        "fp": 284,
-        "flip": 160,
-        "se": 99.451,
-        "ppv": 99.637,
-        "f1": 99.544,
-        "mean_file_f1": 99.556,
-        "worst_file_f1": 92.896
+        "tp": 78082,
+        "fn": 381,
+        "fp": 233,
+        "flip": 147,
+        "se": 99.514,
+        "ppv": 99.702,
+        "f1": 99.608,
+        "mean_file_f1": 99.62,
+        "worst_file_f1": 92.912
       }
     },
     "people": 10,
@@ -455,22 +455,22 @@
     "by_rate": {
       "under 100": {
         "beats": 27765,
-        "found": 27660,
-        "swapped": 17
+        "found": 27708,
+        "swapped": 5
       },
       "100-130": {
         "beats": 35123,
-        "found": 35072,
+        "found": 35073,
         "swapped": 12
       },
       "130-160": {
         "beats": 11223,
         "found": 11076,
-        "swapped": 92
+        "swapped": 91
       },
       "160 and over": {
         "beats": 4352,
-        "found": 4224,
+        "found": 4225,
         "swapped": 39
       }
     },
@@ -484,7 +484,7 @@
       },
       "ECGPCG0018": {
         "activity": "Exercise: slow walk (7 min); fast walk (8 min); sit down and stand up (4 min); slow walk (6 min); rest",
-        "f1": 99.86,
+        "f1": 99.8,
         "swapped_windows": 0,
         "windows": 179,
         "flagged": false
@@ -498,7 +498,7 @@
       },
       "ECGPCG0021": {
         "activity": "Rest: laying on bed",
-        "f1": 97.97,
+        "f1": 100.0,
         "swapped_windows": 0,
         "windows": 180,
         "flagged": false
@@ -554,7 +554,7 @@
       },
       "ECGPCG0037": {
         "activity": "Exercise: Bruce protocol treadmill stress test",
-        "f1": 92.9,
+        "f1": 92.91,
         "swapped_windows": 1,
         "windows": 176,
         "flagged": false
@@ -610,7 +610,7 @@
       },
       "ECGPCG0058": {
         "activity": "Exercise: walking at constant speed (3.7 km/h)",
-        "f1": 99.88,
+        "f1": 99.92,
         "swapped_windows": 0,
         "windows": 180,
         "flagged": false
@@ -624,7 +624,7 @@
       },
       "ECGPCG0065": {
         "activity": "Exercise: bicycle stress test",
-        "f1": 99.96,
+        "f1": 100.0,
         "swapped_windows": 0,
         "windows": 153,
         "flagged": false
@@ -706,9 +706,9 @@
     "failed": 0,
     "bpm": {
       "windows": 4691,
-      "median_error": 0.395,
-      "within_5bpm_pct": 99.723,
-      "mean_file_within_5bpm_pct": 99.753
+      "median_error": 0.443,
+      "within_5bpm_pct": 99.68,
+      "mean_file_within_5bpm_pct": 99.718
     },
     "warnings": {
       "flagged": 0,
@@ -725,24 +725,24 @@
       "0.06": {
         "tp": 80652,
         "fn": 763,
-        "fp": 603,
+        "fp": 593,
         "flip": 233,
         "se": 99.063,
-        "ppv": 99.258,
-        "f1": 99.16,
-        "mean_file_f1": 99.017,
-        "worst_file_f1": 89.462
+        "ppv": 99.27,
+        "f1": 99.166,
+        "mean_file_f1": 98.944,
+        "worst_file_f1": 89.474
       },
       "0.1": {
-        "tp": 80901,
-        "fn": 514,
-        "fp": 354,
-        "flip": 247,
-        "se": 99.369,
-        "ppv": 99.564,
-        "f1": 99.466,
-        "mean_file_f1": 99.464,
-        "worst_file_f1": 94.389
+        "tp": 80885,
+        "fn": 530,
+        "fp": 360,
+        "flip": 253,
+        "se": 99.349,
+        "ppv": 99.557,
+        "f1": 99.453,
+        "mean_file_f1": 99.208,
+        "worst_file_f1": 89.474
       }
     },
     "people": 11,
@@ -750,36 +750,36 @@
     "by_rate": {
       "under 100": {
         "beats": 25434,
-        "found": 25355,
-        "swapped": 24
+        "found": 25351,
+        "swapped": 28
       },
       "100-130": {
         "beats": 37264,
-        "found": 36869,
+        "found": 36865,
         "swapped": 202
       },
       "130-160": {
         "beats": 11597,
-        "found": 11576,
-        "swapped": 15
+        "found": 11570,
+        "swapped": 16
       },
       "160 and over": {
         "beats": 7120,
-        "found": 7101,
-        "swapped": 6
+        "found": 7099,
+        "swapped": 7
       }
     },
     "per_file": {
       "ECGPCG0022": {
         "activity": "Rest: laying on bed",
-        "f1": 99.68,
+        "f1": 99.56,
         "swapped_windows": 0,
         "windows": 180,
         "flagged": false
       },
       "ECGPCG0026": {
         "activity": "Exercise: pedaling a stationary bicycle",
-        "f1": 99.74,
+        "f1": 99.59,
         "swapped_windows": 0,
         "windows": 159,
         "flagged": false
@@ -898,7 +898,7 @@
       },
       "ECGPCG0057": {
         "activity": "Exercise: walking at constant speed (3.7 km/h)",
-        "f1": 94.39,
+        "f1": 94.37,
         "swapped_windows": 0,
         "windows": 161,
         "flagged": false
@@ -975,7 +975,7 @@
       },
       "ECGPCG0007": {
         "activity": "Rest: sitting on armchair",
-        "f1": 97.37,
+        "f1": 89.47,
         "swapped_windows": 0,
         "windows": 3,
         "flagged": false

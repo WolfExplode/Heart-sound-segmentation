@@ -9,7 +9,7 @@ from pcg import annotation as ann_mod
 from pcg.analysis import Analysis
 from pcg.present import KIND_LINE, KIND_POINTS, KIND_SPANS, Trace
 
-BELIEF_TRACES = ("BPM prior", "BPM")
+BELIEF_TRACES = ("BPM",)
 
 
 def _f(v: Optional[float], nd: int = 3) -> str:

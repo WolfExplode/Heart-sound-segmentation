@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 
@@ -45,26 +45,6 @@ def rasterize_linear(
     if fallback is not None:
         out[~np.isfinite(out)] = float(fallback)
     return out
-
-
-def dense_raster(
-    times,
-    values,
-    n_samples: int,
-    sample_rate: int,
-    *,
-    fallback_value: Optional[float] = None,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """Sample a time series every 50 ms across ``[0, n_samples / sample_rate]``."""
-    if sample_rate <= 0 or n_samples <= 0:
-        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
-    if fallback_value is None and (len(times) < 2 or len(times) != len(values)):
-        return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
-    grid = dense_time_grid(n_samples / float(sample_rate))
-    result = rasterize_linear(times, values, grid, fallback=fallback_value)
-    if fallback_value is not None:
-        result[result <= 0] = fallback_value
-    return grid, result
 
 
 def interp_linear(t_query: float, t: Optional[np.ndarray], y: Optional[np.ndarray]) -> Optional[float]:
@@ -194,15 +174,13 @@ def gaussian_kernel_smooth(
 def clean_duration_series(
     t_raw: np.ndarray,
     d_raw: np.ndarray,
-    noise_ivs: Optional[List[Tuple[int, int]]],
-    sample_rate: int,
     *,
     half_window_sec: float = 10.0,
     mad_k: float = 2.0,
     clamp_min: Optional[float] = None,
     clamp_max: Optional[float] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Clean sorted ``(time, duration)`` samples: clamp, drop HF noise, MAD filter, smooth."""
+    """Clean sorted ``(time, duration)`` samples: clamp, MAD filter, smooth."""
     if len(t_raw) == 0:
         return t_raw.copy(), d_raw.copy()
 
@@ -211,15 +189,6 @@ def clean_duration_series(
 
     if clamp_min is not None and clamp_max is not None and clamp_min < clamp_max:
         keep = np.isfinite(t) & np.isfinite(d) & (d >= clamp_min) & (d <= clamp_max)
-        t, d = t[keep], d[keep]
-        if len(t) == 0:
-            return t, d
-
-    if noise_ivs:
-        sr = float(sample_rate)
-        keep = np.ones(len(t), dtype=bool)
-        for lo_samp, hi_samp in noise_ivs:
-            keep &= ~((t >= lo_samp / sr) & (t < hi_samp / sr))
         t, d = t[keep], d[keep]
         if len(t) == 0:
             return t, d

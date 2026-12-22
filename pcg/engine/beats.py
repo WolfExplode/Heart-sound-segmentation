@@ -1,4 +1,4 @@
-"""Beat detection: FrameNet's four-state probabilities to S1 and S2 beats."""
+"""Beat detection: FrameNet's four-state probabilities to beats and the state timeline."""
 from __future__ import annotations
 
 from typing import Dict, List, Tuple
@@ -7,9 +7,10 @@ import numpy as np
 
 from .config import DecoderConfig
 from .cycle_path import decode_cycles
-from .types import BeatAttribution, ConditionedSignal, DetectionResult, PeakType
+from .types import BeatAttribution, ConditionedSignal, DetectionResult, PeakType, StateSpan, StateTimeline
 
 _NEAR_SEC = 0.05
+_TYPICAL_SEC = (0.22, 0.08, 0.40)  # systole, S2 and diastole, for a recording without one complete cycle
 
 
 def _audible(s1: int, s2: int, signal: ConditionedSignal, cfg: DecoderConfig) -> bool:
@@ -22,22 +23,44 @@ def _audible(s1: int, s2: int, signal: ConditionedSignal, cfg: DecoderConfig) ->
     )
 
 
+def _state_edges(sounds: np.ndarray, signal: ConditionedSignal) -> np.ndarray:
+    """``(n_beats, 5)`` samples at which each beat's S1, systole, S2 and diastole start, and its cycle ends.
+
+    A beat that does not start a complete cycle gets the recording's median state lengths.
+    """
+    x = sounds * (signal.sample_rate / signal.frame_rate)
+    following = np.append(x[1:, 0], np.nan)
+    lengths = np.column_stack([x[:, 2] - x[:, 1], x[:, 3] - x[:, 2], following - x[:, 3]])
+    complete = np.isfinite(lengths).all(axis=1)
+    systole, s2, diastole = (
+        np.median(lengths[complete], axis=0) if complete.any() else np.multiply(_TYPICAL_SEC, signal.sample_rate)
+    )
+    missing = np.isnan(x[:, 2])
+    x[missing, 2] = x[missing, 1] + systole
+    x[missing, 3] = x[missing, 2] + s2
+    following[-1] = x[-1, 3] + diastole
+    edges = np.minimum(np.column_stack([x, following]), following[:, None])
+    return np.clip(np.rint(edges), 0, signal.n_samples).astype(np.int64)
+
+
 def detect_beats(
     signal: ConditionedSignal, state_probs: np.ndarray, cfg: DecoderConfig = DecoderConfig(),
 ) -> DetectionResult:
-    """Decode FrameNet's ``(T, 4)`` state probabilities into beats, keeping only audible S2s."""
+    """Decode FrameNet's ``(T, 4)`` state probabilities into beats, marking each S2 that cannot be heard."""
     rate, frame_rate = signal.sample_rate, signal.frame_rate
-    s1_frames, s2_frames = decode_cycles(np.log(np.maximum(state_probs, 1e-12)), frame_rate, cfg)
-    last = max(0, signal.n_samples - 1)
-    s1 = np.minimum(np.rint(s1_frames * rate / frame_rate), last).astype(np.int64)
-    pairs: List[Tuple[int, int]] = [
-        (int(beat), min(last, int(round(s2 * rate / frame_rate))))
-        for beat, s2 in zip(s1, s2_frames) if np.isfinite(s2)
+    sounds = decode_cycles(np.log(np.maximum(state_probs, 1e-12)), frame_rate, cfg)
+    if len(sounds) == 0:
+        return DetectionResult(np.empty(0, dtype=np.int64), (), {}, state_probs)
+    edges = _state_edges(sounds, signal)
+    s1 = (edges[:, 0] + edges[:, 1]) // 2
+    s2 = np.minimum((edges[:, 2] + edges[:, 3]) // 2, signal.n_samples - 1)
+    heard = [
+        bool(decoded and _audible(a, b, signal, cfg))
+        for a, b, decoded in zip(s1.tolist(), s2.tolist(), np.isfinite(sounds[:, 2]))
     ]
-    pairs = [(a, b) for a, b in pairs if _audible(a, b, signal, cfg)]
+    pairs: List[Tuple[int, int]] = [(a, b) for a, b, ok in zip(s1.tolist(), s2.tolist(), heard) if ok]
 
     reach = int(round(_NEAR_SEC * frame_rate))
-    paired = {a for a, _ in pairs}
     attributions: Dict[int, BeatAttribution] = {}
 
     def attribute(sample: int, kind: PeakType, column: int) -> None:
@@ -53,11 +76,17 @@ def detect_beats(
             selected_s1=column == 0,
         )
 
-    for beat in s1.tolist():
-        attribute(beat, PeakType.S1_PAIRED if beat in paired else PeakType.LONE_S1, 0)
-    for _, s2 in pairs:
-        attribute(s2, PeakType.S2_PAIRED, 2)
-    return DetectionResult(
-        s1_peaks=s1, s1_s2_pairs=tuple(pairs),
-        attributions=attributions, state_probs=state_probs,
-    )
+    for beat, ok in zip(s1.tolist(), heard):
+        attribute(beat, PeakType.S1_PAIRED if ok else PeakType.LONE_S1, 0)
+    for _, beat in pairs:
+        attribute(beat, PeakType.S2_PAIRED, 2)
+
+    timeline = None
+    if len(edges) >= 2:
+        timeline = StateTimeline(signal.n_samples, rate, tuple(
+            StateSpan(start, end, state, source="nominal_s2" if state == "S2" and not ok else "measured")
+            for row, ok in zip(edges.tolist(), heard)
+            for start, end, state in zip(row, row[1:], ("S1", "systole", "S2", "diastole"))
+            if end > start
+        ))
+    return DetectionResult(s1, tuple(pairs), attributions, state_probs, timeline)

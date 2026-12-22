@@ -18,10 +18,8 @@ from .pipeline import (
     Pipeline,
     STAGE_CONDITIONED,
     STAGE_DETECTED,
-    STAGE_TIMELINE,
     run_analysis,
 )
-from .timeline import StateTimeline, TimelineResult
 from .types import (
     AudioSignal,
     BeatAttribution,
@@ -30,9 +28,9 @@ from .types import (
     MetricsResult,
     NoiseSegment,
     PeakType,
-    PhaseCurves,
     QualityReport,
     StateSpan,
+    StateTimeline,
     WindowedHrv,
 )
 
@@ -50,18 +48,15 @@ __all__ = [
     "MetricsResult",
     "NoiseSegment",
     "PeakType",
-    "PhaseCurves",
     "Pipeline",
     "QualityConfig",
     "QualityReport",
     "STAGE_CONDITIONED",
     "STAGE_DETECTED",
-    "STAGE_TIMELINE",
     "SignalConfig",
     "StateSpan",
     "StateTimeline",
     "TimelineConfig",
-    "TimelineResult",
     "WindowedHrv",
     "run_analysis",
 ]

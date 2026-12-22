@@ -101,17 +101,20 @@ def _best_chain(
 
 def decode_cycles(
     log_probs: np.ndarray, frame_rate: int = 100, cfg: DecoderConfig = DecoderConfig(),
-) -> Tuple[np.ndarray, np.ndarray]:
-    """``(s1, s2)`` centers in frames; ``s2[i]`` is NaN when beat *i* does not start a complete cycle."""
+) -> np.ndarray:
+    """``(n_beats, 4)`` frames at which each beat's S1 starts and ends, then its S2.
+
+    The S2 columns are NaN when the beat does not start a complete cycle.
+    """
     log_probs = np.maximum(np.asarray(log_probs, dtype=np.float32), _MIN_LOG_PROB)
     starts = _possible_s1(log_probs, cfg) if len(log_probs) else np.empty(0, dtype=np.int64)
     if len(starts) == 0:
-        return np.empty(0), np.empty(0)
+        return np.empty((0, 4))
     fit = log_probs - log_probs.max(axis=1, keepdims=True)
     reach = int(round(cfg.max_rr_sec * frame_rate))
     chosen, follows, moved = _best_chain(fit, starts, reach, frame_rate, cfg)
     if len(chosen) == 0:
-        return np.empty(0), np.empty(0)
+        return np.empty((0, 4))
 
     # Retrace each chosen cycle to find the frame at which every state begins
     beats = starts[chosen]
@@ -134,6 +137,6 @@ def decode_cycles(
     for i in np.flatnonzero(~np.append(follows[1:], False)):
         while s1_end[i] < len(is_s1) and is_s1[s1_end[i]]:
             s1_end[i] += 1
-    s2 = np.full(len(beats), np.nan)
-    s2[ends_cycle - 1] = 0.5 * (begins[:, 2] + begins[:, 3])
-    return 0.5 * (s1_start + s1_end), s2
+    s2 = np.full((len(beats), 2), np.nan)
+    s2[ends_cycle - 1] = begins[:, 2:4]
+    return np.column_stack([s1_start, s1_end, s2])

@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from pcg.engine.config import DEFAULT_CONFIG, EngineConfig, TimelineConfig
+from pcg.engine.math_utils import clean_duration_series
 from pcg.engine.physiology import cardiac_intervals
 from pcg.engine.pipeline import EngineResult
 from pcg.engine.types import BeatAttribution, PeakType, StateSpan
 
-from .gaps import GapDiagnostics
+if TYPE_CHECKING:
+    from .gaps import GapDiagnostics
 
 LANE_SIGNAL = "signal"
 LANE_STATES = "states"
@@ -167,6 +169,19 @@ def interval_series(spans: Sequence[StateSpan], sr: int, state: str) -> Tuple[np
     t = np.array([s.center / sr_f for s in matching], dtype=np.float64)
     d = np.array([s.width / sr_f for s in matching], dtype=np.float64)
     return t, d
+
+
+def duration_curve(
+    spans: Sequence[StateSpan], sr: int, state: str, cfg: TimelineConfig = TimelineConfig(),
+) -> Tuple[np.ndarray, np.ndarray]:
+    """``interval_series`` without outliers, smoothed."""
+    return clean_duration_series(
+        *interval_series(spans, sr, state),
+        half_window_sec=cfg.phase_outlier_window_sec,
+        mad_k=cfg.phase_outlier_mad_k,
+        clamp_min=cfg.phase_duration_clamp_min_sec,
+        clamp_max=cfg.phase_duration_clamp_max_sec,
+    )
 
 
 def expected_intervals_from_bpm(
@@ -334,32 +349,11 @@ def collect_traces(
         pd_ = np.array([(b - a) / sr for a, b in det.s1_s2_pairs], dtype=np.float64)
         points("Paired systole", "Detection", LANE_INTERVALS, pt, pd_, unit="s")
 
-    # Timeline & Repair
-    tl_res = result.timeline_result
-    if tl_res is not None:
-        line("BPM prior", "Timeline", LANE_BPM, tl_res.bpm_prior_times, tl_res.bpm_prior, unit="BPM", estimate=True)
-        if tl_res.spans_before:
-            add(Trace(
-                "States before repair", "Timeline", LANE_STATES, KIND_SPANS,
-                x=[s.start / sr for s in tl_res.spans_before],
-                x_end=[s.end / sr for s in tl_res.spans_before],
-                text=[s.state for s in tl_res.spans_before],
-            ))
-        if tl_res.noise_windows:
-            add(Trace(
-                "Noise-unreliable windows", "Timeline", LANE_SIGNAL, KIND_SPANS,
-                x=[lo / sr for lo, hi in tl_res.noise_windows if hi > lo],
-                x_end=[hi / sr for lo, hi in tl_res.noise_windows if hi > lo],
-                role=ROLE_NOISE,
-            ))
-        for snap_label, curves, is_final in (
-            ("final", tl_res.phase_curves_final, True),
-            ("before repair", tl_res.phase_curves_before_repair, False),
-        ):
-            line(f"Measured systole curve ({snap_label})", "Timeline", LANE_INTERVALS,
-                 curves.systole_t, curves.systole_dur, unit="s", role=ROLE_SYSTOLE, visible=is_final)
-            line(f"Measured diastole curve ({snap_label})", "Timeline", LANE_INTERVALS,
-                 curves.diastole_t, curves.diastole_dur, unit="s", role=ROLE_DIASTOLE, visible=is_final)
+    # Timeline
+    spans = result.timeline.spans if result.timeline is not None else ()
+    for phase, role in (("systole", ROLE_SYSTOLE), ("diastole", ROLE_DIASTOLE)):
+        t, d = duration_curve(spans, int(sr), phase, cfg.timeline)
+        line(f"Measured {phase} curve", "Timeline", LANE_INTERVALS, t, d, unit="s", role=role, visible=True)
 
     if gap_diagnostics is not None:
         if gap_diagnostics.large_gap_windows:
@@ -382,9 +376,8 @@ def collect_traces(
         add(_sample_points("Gap decision peaks (sensitive)", "Timeline", gap_diagnostics.decision_peaks_sensitive, env, sr))
 
     # Result
-    final_spans = tl_res.timeline.real_spans() if tl_res is not None else []
     for phase, role in (("systole", ROLE_SYSTOLE), ("diastole", ROLE_DIASTOLE)):
-        t, d = interval_series(final_spans, int(sr), phase)
+        t, d = interval_series(spans, int(sr), phase)
         points(f"Measured {phase}", "Result", LANE_INTERVALS, t, d, unit="s", role=role)
 
     m = result.metrics

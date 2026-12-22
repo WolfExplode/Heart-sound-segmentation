@@ -1,8 +1,7 @@
 """On-demand human-readable hover explanations formatted from numeric EngineResult records.
 
 Lives strictly outside ``pcg/engine/`` so editing wording never alters engine math or
-invalidates saved-Analysis code fingerprints. Reuses ``spans_before`` directly rather
-than recomputing fixed boundaries.
+invalidates saved-Analysis code fingerprints.
 """
 from __future__ import annotations
 
@@ -51,7 +50,7 @@ def format_beat_reasoning(attr: Optional[BeatAttribution]) -> List[str]:
     if attr is None:
         return []
     lines = [
-        f"- Verdict: {attr.label} (source: {attr.source})",
+        f"- Verdict: {attr.label}",
         f"- Scores: S1 {attr.s1_prob:.1%}, S2 {attr.s2_prob:.1%}, noise {attr.noise_prob:.1%}",
     ]
     return lines
@@ -63,74 +62,47 @@ def _mmssmmm(sample_idx: int, sample_rate: float) -> str:
     return f"{m}:{t - 60.0 * m:06.3f}"
 
 
-def explain_span(
-    span: StateSpan,
-    *,
-    sample_rate: int,
-    bpm_prior: Tuple[np.ndarray, np.ndarray],
-    fallback_bpm: float,
-    before_ms_by_key: Dict[Tuple[Optional[int], str], int],
-    cfg: TimelineConfig = TimelineConfig(),
-) -> List[str]:
-    """Build hover tooltip lines for one ``StateSpan`` without re-running engine geometry."""
-    sr = float(sample_rate)
-    meas_ms = int(round(span.width / sr * 1000.0)) if span.width > 0 else 0
-    t_ref = (span.s1 / sr) if (span.s1 is not None and span.source != "noise_repaired") else (span.center / sr)
-    bpm = bpm_at_time(t_ref, bpm_prior, fallback_bpm)
-    ivs = cardiac_intervals(bpm, cfg)
+def bpm_over_time(result: EngineResult) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], float]:
+    """The BPM curve without its blank stretches, and the recording's median BPM where there is no curve."""
+    rr = np.diff(result.s1_peaks) / float(result.sample_rate)
+    median_bpm = 60.0 / float(np.median(rr)) if len(rr) else 80.0
+    m = result.metrics
+    if m is None:
+        return None, median_bpm
+    known = np.isfinite(m.smoothed_bpm)
+    return (m.bpm_times[known], m.smoothed_bpm[known]), median_bpm
 
+
+def explain_span(span: StateSpan, *, sample_rate: int, bpm: float, cfg: TimelineConfig = TimelineConfig()) -> List[str]:
+    """Build hover tooltip lines for one ``StateSpan``."""
+    sr = float(sample_rate)
+    ivs = cardiac_intervals(bpm, cfg)
     expected_sec = {
         "S1": ivs.s1_nominal,
         "systole": ivs.s1_s2_nominal,
         "S2": ivs.s2_nominal,
-        "diastole": ivs.s2_s1_nominal,
     }.get(span.state, ivs.s2_s1_nominal)
-    expected_ms = int(round(expected_sec * 1000.0))
 
-    notes: List[str] = []
-    if span.source == "noise_repaired":
-        notes.append("Regenerated inside HF-noise region (noise repair).")
-    else:
-        before_ms = before_ms_by_key.get((span.s1, span.state))
-        if before_ms is not None and before_ms != meas_ms:
-            notes.append(f"{span.state}: aligned to envelope bounds ({before_ms} ms -> {meas_ms} ms).")
-        else:
-            notes.append(f"{span.state}: duration {meas_ms} ms.")
-        if span.state == "S2" and span.s2 is not None:
-            if span.source == "nominal_s2":
-                notes.append(
-                    f"No audible S2: placed at {_mmssmmm(span.s2, sr)} from the expected systole "
-                    f"({ivs.s1_s2_nominal:.3f}s)."
-                )
-            else:
-                notes.append(f"S2 placed at {_mmssmmm(span.s2, sr)} by detector.")
-
-    return describe({"expected_ms": expected_ms, "measured_ms": meas_ms, "notes": notes})
+    out: Dict[str, Any] = {
+        "expected_ms": int(round(expected_sec * 1000.0)),
+        "measured_ms": int(round(span.width / sr * 1000.0)),
+    }
+    if span.state == "S2":
+        at = _mmssmmm(int(span.center), sr)
+        out["notes"] = [
+            f"No audible S2: placed at {at} from the rhythm." if span.source == "nominal_s2"
+            else f"S2 placed at {at} by detector."
+        ]
+    return describe(out)
 
 
 def explain_timeline(result: EngineResult, cfg: TimelineConfig = TimelineConfig()) -> List[List[str]]:
-    """Return one hover-tooltip line list per real ``StateSpan`` in ``result.timeline``."""
-    tl_res = result.timeline_result
-    if tl_res is None:
-        return []
-    spans = tl_res.timeline.real_spans()
-    if not spans:
+    """Return one hover-tooltip line list per ``StateSpan`` in ``result.timeline``."""
+    if result.timeline is None:
         return []
     sr = result.sample_rate
-    sr_f = float(sr)
-    before_ms_by_key = {
-        (sp.s1, sp.state): int(round(sp.width / sr_f * 1000.0))
-        for sp in tl_res.spans_before
-    }
-    bpm_prior = (tl_res.bpm_prior_times, tl_res.bpm_prior)
+    curve, median_bpm = bpm_over_time(result)
     return [
-        explain_span(
-            sp,
-            sample_rate=sr,
-            bpm_prior=bpm_prior,
-            fallback_bpm=tl_res.fallback_bpm,
-            before_ms_by_key=before_ms_by_key,
-            cfg=cfg,
-        )
-        for sp in spans
+        explain_span(sp, sample_rate=sr, bpm=bpm_at_time(sp.center / sr, curve, median_bpm), cfg=cfg)
+        for sp in result.timeline.spans
     ]

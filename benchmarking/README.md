@@ -69,7 +69,7 @@ recordings over 10.2 s only. All but the engine were trained on these recordings
 | U-Net on this project's spectrogram plus envelopes | 97.2 |
 | Renna 2019 U-Net, rebuilt here | 96.8 |
 | The earlier dilated FrameNet | 96.1 |
-| This engine, never trained on these recordings | 95.5 |
+| This engine, never trained on these recordings | 95.7 |
 
 TFAN (2020): the start of all four states within 100 ms. The paper trained on 50 set A recordings.
 
@@ -77,7 +77,7 @@ TFAN (2020): the start of all four states within 100 ms. The paper trained on 50
 |---|---:|---:|
 | A | 97.2 | 99.0 |
 | C | 94.2 | 94.7 |
-| F | 92.6 | 82.4 |
+| F | 92.6 | 82.1 |
 
 - The engine trains on sets B, D and E, so they are left out.
 - Sounds were widened to the labels' usual length before scoring, because the engine marks them narrower.

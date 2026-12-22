@@ -120,6 +120,49 @@ class ConditionedSignal:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# State timeline
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class StateSpan:
+    """One half-open cardiac state span ``[start, end)`` in analysis samples."""
+
+    start: int
+    end: int
+    state: str
+    source: str = "measured"  # "measured" | "nominal_s2" (an S2 placed by rhythm, not heard)
+
+    @property
+    def center(self) -> float:
+        return 0.5 * (self.start + self.end)
+
+    @property
+    def width(self) -> int:
+        return self.end - self.start
+
+
+@dataclass(frozen=True)
+class StateTimeline:
+    """Ordered, non-overlapping state spans. Samples outside them, before and after the beats, are unknown."""
+
+    n_samples: int
+    sample_rate: int
+    spans: Tuple[StateSpan, ...] = ()
+
+    def sound_centers_sec(self, state: str) -> np.ndarray:
+        """Midpoint times (seconds) of every span with ``span.state == state``."""
+        sr = float(self.sample_rate)
+        return np.asarray([s.center / sr for s in self.spans if s.state == state], dtype=np.float64)
+
+    def to_dense_labels(self) -> np.ndarray:
+        """Per-sample ``int8`` state labels; uncovered samples are ``STATE_UNKNOWN``."""
+        labels = np.full(self.n_samples, STATE_UNKNOWN, dtype=np.int8)
+        for sp in self.spans:
+            labels[max(0, sp.start) : max(0, sp.end)] = STATE_LABELS_ENCODING.get(sp.state, STATE_UNKNOWN)
+        return labels
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Detection records
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -129,8 +172,6 @@ class PeakType(Enum):
     S1_PAIRED = "S1 (Paired)"
     S2_PAIRED = "S2 (Paired)"
     LONE_S1 = "Lone S1"
-    S1_REPAIRED = "S1 (Noise Repaired)"
-    S2_REPAIRED = "S2 (Noise Repaired)"
     NOISE = "Noise/Rejected"
 
     @classmethod
@@ -164,7 +205,6 @@ class BeatAttribution:
     s2_prob: float
     noise_prob: float
     selected_s1: bool
-    source: str = "measured"  # "measured" | "noise_repaired"
 
     @property
     def label(self) -> str:
@@ -173,51 +213,13 @@ class BeatAttribution:
 
 @dataclass(frozen=True)
 class DetectionResult:
-    """Outputs of beat detection before timeline construction."""
+    """Outputs of beat detection."""
 
     s1_peaks: np.ndarray                     # sorted int64 S1 sample indices
     s1_s2_pairs: Tuple[Tuple[int, int], ...] # (s1_sample, s2_sample) pairs
     attributions: Dict[int, BeatAttribution] # keyed by Peak sample index
     state_probs: Optional[np.ndarray] = None # (T, 4) FrameNet probabilities of S1, systole, S2, diastole
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# StateTimeline & Phase curves
-# ─────────────────────────────────────────────────────────────────────────────
-
-@dataclass(frozen=True)
-class StateSpan:
-    """One half-open cardiac state span ``[start, end)`` in analysis samples."""
-
-    start: int
-    end: int
-    state: str
-    s1: Optional[int] = None
-    s2: Optional[int] = None
-    s1_next: Optional[int] = None
-    source: str = "measured"  # "measured" | "noise_repaired" | "nominal_s2"
-
-    @property
-    def center(self) -> float:
-        return 0.5 * (self.start + self.end)
-
-    @property
-    def width(self) -> int:
-        return self.end - self.start
-
-
-@dataclass(frozen=True)
-class PhaseCurves:
-    """Measured systole and diastole durations (sparse cleaned points + 50 ms dense rasters)."""
-
-    systole_t: np.ndarray
-    systole_dur: np.ndarray
-    systole_times: np.ndarray
-    systole: np.ndarray
-    diastole_t: np.ndarray
-    diastole_dur: np.ndarray
-    diastole_times: np.ndarray
-    diastole: np.ndarray
+    timeline: Optional[StateTimeline] = None # None with fewer than two beats
 
 
 # ─────────────────────────────────────────────────────────────────────────────
