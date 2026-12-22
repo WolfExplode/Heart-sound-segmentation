@@ -417,13 +417,34 @@ def sidecar_path(recording_path: os.PathLike | str) -> Path:
     return p.with_name(p.stem + SUFFIX)
 
 
+def fingerprint_in(path: os.PathLike | str) -> Optional[str]:
+    """Fingerprint of the Recording an Annotation file belongs to, or None if it cannot be read."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc.get("fingerprint") if isinstance(doc, dict) else None
+
+
+def new_sidecar_path(recording_path: os.PathLike | str, fingerprint: str) -> Path:
+    """Where to save a Recording's Annotation without replacing another Recording's file.
+
+    ``rec.wav`` and ``rec.flac`` share the default name; the second one saved becomes
+    ``rec.flac.annotation.json``, which is still found by its fingerprint.
+    """
+    p = Path(recording_path)
+    names = [p.stem, p.name] + [f"{p.name} ({i})" for i in range(2, 1000)]
+    for name in names:
+        path = p.with_name(name + SUFFIX)
+        if not path.exists() or fingerprint_in(path) == fingerprint:
+            return path
+    raise FileExistsError(f"no free Annotation filename for {p.name}")
+
+
 def find_for_recording(recording_path: os.PathLike | str, fingerprint: str) -> Optional[Path]:
     preferred = sidecar_path(recording_path)
     candidates = [preferred] + sorted(p for p in Path(recording_path).parent.glob(f"*{SUFFIX}") if p != preferred)
     for p in candidates:
-        try:
-            if p.is_file() and json.loads(p.read_text(encoding="utf-8")).get("fingerprint") == fingerprint:
-                return p
-        except (OSError, ValueError):
-            continue
+        if p.is_file() and fingerprint_in(p) == fingerprint:
+            return p
     return None

@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 
@@ -284,11 +284,6 @@ class MetricsResult:
     bpm_times: np.ndarray
     smoothed_bpm: np.ndarray
     bpm_summary: Optional[Dict[str, float]]
-    major_inclines: List[Dict[str, float]]
-    major_declines: List[Dict[str, float]]
-    hrr_stats: Optional[Dict[str, float]]
-    peak_recovery_stats: Optional[Dict[str, float]]
-    peak_exertion_stats: Optional[Dict[str, float]]
     windowed_hrv: WindowedHrv
     hrv_global_freq: Optional[Dict[str, float]]
     hrv_summary: Dict[str, Any]

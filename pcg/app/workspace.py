@@ -1087,6 +1087,8 @@ class Workspace(QtWidgets.QWidget):
         )
         if not path:
             return
+        target: Optional[Path] = Path(path)
+        folder = target.parent
         try:
             ann = an.load(path)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -1104,9 +1106,9 @@ class Workspace(QtWidgets.QWidget):
             if r != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
             ann = an.Annotation(self.fingerprint, ann.duration_sec, ann.filename_hint, ann.spans)
-        target = Path(path)
+            target = None  # a borrowed copy: saving must not replace the other recording's labels
         self._set_doc(AnnotationDoc(ann, target, draft=False))
-        self.settings.last_annotation_folder = target.parent
+        self.settings.last_annotation_folder = folder
         self._on_doc_changed()
 
     def _edit_target(self) -> Optional[an.Span]:
@@ -1199,8 +1201,18 @@ class Workspace(QtWidgets.QWidget):
             if not path:
                 return False
             target = Path(path)
+            owner = an.fingerprint_in(target)
+            if owner is not None and owner != self.doc.ann.fingerprint:
+                r = QtWidgets.QMessageBox.warning(
+                    self, "Different recording",
+                    f"{target.name} holds the labels of a different recording. Replace them?",
+                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                    QtWidgets.QMessageBox.StandardButton.No,
+                )
+                if r != QtWidgets.QMessageBox.StandardButton.Yes:
+                    return False
         elif target is None:
-            target = an.sidecar_path(self.path)
+            target = an.new_sidecar_path(self.path, self.doc.ann.fingerprint)
         self.doc.save_to(target)
         self.settings.last_annotation_folder = target.parent
         self.status.setText(f"Saved {target}")

@@ -58,7 +58,8 @@ Help → Keys lists the rest.
   30 seconds and 1, 2, 3, 5, 10, 15, 20 and 30 minutes. Lines stop at missing data, at the next marker, or when BPM
   rises at least 5 above its low for 10 seconds.
 - **Annotations** are saved as `<recording>.annotation.json` beside the recording. For recordings in a
-  protected folder (`inputs/` by default), Save asks where to put them.
+  protected folder (`inputs/` by default), Save asks where to put them. If another recording already uses
+  that filename, the labels are saved as `<recording>.<format>.annotation.json` instead.
 - **Analyses** are keyed by the decoded audio, so renaming a recording keeps its results. They live in
   `library/` in a checkout and `~/.pcg/library/` otherwise. Set `PCG_LIBRARY` or pass
   `--library PATH` before the command to change that. A **Stale** badge means the engine or its
@@ -83,6 +84,8 @@ selected files in the app.
 
 - **S2 can be inaudible**, especially at high heart rates. Such a cycle is a *Lone S1*: its S2 state is
   placed from the expected timing, marked `nominal_s2`, and left out of new Annotations.
+- **Gaps stay blank.** Where no usable beat is found for more than 4 seconds, the BPM curve, chart and CSV
+  have no values.
 - **HRV** uses only intervals between two measured beats that fit the local rhythm. Windows with
   under 80% usable intervals are blank, and LF/HF needs two minutes of clean data. S1 timing error
   still inflates beat-to-beat measures such as RMSSD in noisy recordings.
@@ -94,10 +97,27 @@ F1 in percent, matching each beat within 100 ms (`python -m benchmarking.run_ben
 
 | Recordings the models never saw | Files | S1, all beats | S1, average file | S2, all beats |
 |---|---:|---:|---:|---:|
-| Manual, held out | 26 | 99.81 | 99.38 | not checked by hand |
-| Manual, held out, unseen source | 18 | 99.81 | 99.45 | not checked by hand |
-| CirCor, unseen subjects | 862 | 97.06 | 95.30 | 97.01 |
-| PASCAL A+B | 105 | 82.08 | 85.21 | no labels scored |
+| Manual, held out | 26 | 98.92 | 99.17 | not checked by hand |
+| Manual, held out, unseen source | 18 | 98.87 | 99.15 | not checked by hand |
+| CirCor, unseen patients (children) | 769 | 96.77 | 94.65 | 96.73 |
+| PhysioNet 2016, mostly adults | 479 | 93.22 | 94.00 | 85.01 |
+| PASCAL A+B | 105 | 82.76 | 85.98 | no labels scored |
+| EPHNOGRAM final test, rest and exercise | 32 | 99.54 | 99.51 | no labels scored |
+
+One 2.9-hour manual recording holds over two thirds of the held-out beats and 90% of the errors. Its labels are
+almost entirely algorithm output, and the six largest disputes plotted were in handling noise or near silence.
+Without it, the held-out score is 99.68.
+
+Heart rate is easier than labelling, because swapping S1 and S2 keeps the rhythm. Over 10-second windows
+the BPM is within 5 of the reference in 98.3% of CirCor windows, 90.5% of PhysioNet 2016 windows,
+97.8% of PASCAL windows and 99.7% of
+EPHNOGRAM final test windows.
+
+The plausibility warning misses many bad results: it caught 21 of the 47 CirCor recordings, 37 of the 53 PhysioNet
+2016 recordings and none of the 17 PASCAL recordings whose S1 score was below 80%. Look at the labels before relying on a recording.
+
+S2 is weakest on adult clinical recordings. PhysioNet 2016 counts each of its six sources about equally: set F
+is poor (S1 82, S2 60), and the other five reach 90 to 98 for S2.
 
 Expect scores nearer PASCAL's on short or unfamiliar recordings. The manual recordings resemble the
 training data, and their labels began as algorithm output, so those scores are optimistic. The
@@ -138,7 +158,7 @@ pcg/
       learned/              S1 scoring lenses, cycle sequence DP, cycle-conditioned S2 regressor
       heuristic/            Quarantined standalone zero-ML BeatDetector adapter
     timeline/               Canonical StateTimeline (UNKNOWN margins), transient bounds, HF-noise repair + reconciliation
-    metrics.py              Single-clock BPM belief, recovery window, HR trends, HRR, HRV
+    metrics.py              Single-clock BPM belief (blank across gaps), recovery window, HRV
     defects.py              Structural invariant checks & post-hoc BPM plausibility gate
     pipeline.py             Composable stage runner (Pipeline, run_analysis, EngineResult)
   present/                  Headless presentation layer (never imported by engine)
@@ -146,8 +166,8 @@ pcg/
     gaps.py                 Display-only large-gap / quiet-window overlays (owns GapOverlayConfig)
     traces.py               Self-describing workspace Trace catalog
   app/                      PySide6 + PyQtGraph desktop run screen & annotation workspace
-training/                   End-to-end training from canonical .annotation.json & CirCor train split
-benchmarking/               Manual, CirCor unseen, PASCAL A+B, and structural defect benchmarks
+training/                   End-to-end training from canonical .annotation.json, CirCor train split & EPHNOGRAM development people
+benchmarking/               Manual, CirCor unseen, PhysioNet 2016, PASCAL A+B, EPHNOGRAM (ECG reference), and structural defect benchmarks
 tools/                      Directory Opus button that opens the selection in the app
 tests/                      AST + runtime boundary tests, schema tests, engine, CLI, and offscreen Qt tests
 ```
@@ -162,6 +182,18 @@ python -m benchmarking.run_benchmark --jobs 10
 ```
 
 See [benchmarking](benchmarking/README.md) and [training](training/README.md).
+
+## Data credits
+
+The models are trained partly on EPHNOGRAM (below) and the
+[CirCor DigiScope Phonocardiogram Dataset 1.0.3](https://physionet.org/content/circor-heart-sound/1.0.3/)
+(Oliveira et al., PhysioNet), used under the
+[Open Data Commons Attribution License](https://opendatacommons.org/licenses/by/1-0/). The benchmark also uses the
+[PhysioNet/CinC Challenge 2016](https://physionet.org/content/challenge-2016/1.0.0/) (Liu et al.),
+[PASCAL Classifying Heart Sounds Challenge 2011](http://www.peterjbentley.com/heartchallenge/) recordings
+(Bentley et al.) and
+[EPHNOGRAM 1.0.0](https://physionet.org/content/ephnogram/1.0.0/) (Kazemnejad et al., PhysioNet), whose ECG
+provides the reference beats and some of the training labels. None of these datasets is included in this repository.
 
 ## Windows executable
 

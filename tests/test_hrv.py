@@ -103,3 +103,39 @@ def test_timeline_separates_repaired_from_measured_s1():
 def test_hrv_settings_round_trip():
     cfg = EngineConfig(metrics=MetricsConfig(hrv_min_valid_fraction=0.5))
     assert EngineConfig.from_dict(cfg.to_dict()) == cfg
+
+
+def test_bpm_is_blank_where_no_beats_were_found():
+    from pcg.app.recovery import measure_recovery
+
+    beats = np.r_[np.arange(10.0, 70.0, 0.4), np.arange(160.0, 250.0, 60 / 90)]  # 150 BPM, 90 s of nothing, 90 BPM
+    m = calculate_metrics(np.rint(beats * SR).astype(np.int64), SR, 300.0)
+
+    def at(t):
+        return m.smoothed_bpm[np.searchsorted(m.bpm_times, t)]
+
+    assert at(40) == pytest.approx(150, abs=0.5) and at(200) == pytest.approx(90, abs=0.5)
+    assert np.isnan([at(t) for t in (2, 80, 115, 155, 280)]).all()
+    assert m.bpm_summary["min_bpm"] > 85 and m.bpm_summary["start_bpm"] == pytest.approx(150, abs=0.5)
+    assert m.peak_bpm_time_sec < 70
+
+    lines, cutoff = measure_recovery(m.bpm_times, m.smoothed_bpm, 35.0)
+    assert [round(x.end - x.start) for x in lines] == [30] and cutoff < 71
+
+
+def test_bpm_curve_has_no_holes_in_a_continuous_recording():
+    peaks = _peaks(np.full(100, 1.5))
+    m = calculate_metrics(peaks, SR, peaks[-1] / SR + 1.0)
+    assert np.isfinite(m.smoothed_bpm).all()
+
+
+def test_annotation_chart_curve_breaks_across_gaps():
+    from pcg import annotation as an
+    from pcg.export import annotation_bpm_curve
+
+    beats = np.r_[np.arange(1.0, 20.0, 0.8), np.arange(40.0, 60.0, 0.8)]
+    spans = tuple(an.Span("S1", b, b + 0.1) for b in beats if b < 20) + (an.Span("noisy", 21, 39),)
+    spans += tuple(an.Span("S1", b, b + 0.1) for b in beats if b > 20)
+    t, bpm = annotation_bpm_curve(spans)
+    assert np.all(np.diff(t) > 0) and np.isnan(bpm).sum() == 1
+    assert 20 < t[np.isnan(bpm)][0] < 40

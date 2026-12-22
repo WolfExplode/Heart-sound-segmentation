@@ -13,10 +13,10 @@ from pcg.engine import EngineConfig
 
 
 def annotation_bpm_curve(spans: an.Spans, params: Optional[dict] = None) -> Tuple[np.ndarray, np.ndarray]:
-    t, instant = an.bpm_series(spans)
-    cfg = EngineConfig.from_dict(params)
-    window = cfg.metrics.output_smoothing_window_sec
-    return t, an.smooth_series(t, instant, max(0.05, window / 3.0))
+    """Smoothed Annotation BPM, with a NaN inside each long gap so a chart does not draw across it."""
+    t, _, smooth = annotation_bpm_series(spans, params)
+    gaps = np.flatnonzero(np.diff(t) > EngineConfig.from_dict(params).metrics.bpm_max_gap_sec)
+    return np.insert(t, gaps + 1, 0.5 * (t[gaps] + t[gaps + 1])), np.insert(smooth, gaps + 1, np.nan)
 
 
 def annotation_bpm_series(spans: an.Spans, params: Optional[dict] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:

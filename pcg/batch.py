@@ -249,7 +249,8 @@ def annotated_recordings(
             stem = ann_path.name[: -len(annotation.SUFFIX)]
             files = [p for p in ann_path.parent.iterdir() if audio.is_audio_file(p)]
             named = [p for p in files if p.stem == stem]
-            if named:
+            # Several formats can share the stem; then only the fingerprint tells which one was annotated.
+            if len(named) == 1:
                 out.append((named[0], ann_path))
                 continue
             try:

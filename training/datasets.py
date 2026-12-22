@@ -17,7 +17,8 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 
-from benchmarking.datasets import CIRCOR_TRAINING, MANUAL_ROOT
+from benchmarking import ephnogram
+from benchmarking.datasets import CIRCOR_TRAINING, EPHNOGRAM_ROOT, MANUAL_ROOT
 from benchmarking.scoring import (
     Span,
     labeled_windows,
@@ -68,6 +69,8 @@ def _cache_key(source: str, wav_path: Path, label_path: Path) -> str:
     st = wav_path.stat()
     h = hashlib.sha1(f"{source}:{wav_path.name}:{st.st_size}:{st.st_mtime_ns}:{_preprocessing_version()}:".encode("utf-8"))
     h.update(label_path.read_bytes())
+    if source == "ephnogram":  # its labels are computed by this module
+        h.update(Path(ephnogram.__file__).read_bytes())
     return f"{source}_{h.hexdigest()[:16]}"
 
 
@@ -77,8 +80,20 @@ def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
     cache_dir = Path(cache_dir_s)
     key = _cache_key(source, wav_path, label_path)
     npz_path = cache_dir / "signals" / f"{key}.npz"
+    sig = None
 
-    if source == "manual":
+    if source == "ephnogram":
+        record = next(r for r in ephnogram.load_records(EPHNOGRAM_ROOT) if r.header == label_path)
+        group = "ephnogram:" + record.subject
+        manual_origin, sound_centers = np.zeros(0, dtype=bool), np.zeros(0, dtype=np.float64)
+        if not npz_path.is_file():
+            ecg, pcg = ephnogram.read_record(label_path)
+            sig = condition_signal(pcg, DEFAULT_CONFIG.signal)
+            derived = ephnogram.sound_spans(ephnogram.ecg_reference(ecg), sig.envelope, sig.sample_rate)
+            gt_s1 = np.asarray(s1_centers(derived), dtype=np.float64)
+            gt_s2 = np.asarray(s2_centers(derived), dtype=np.float64)
+            windows = np.asarray(labeled_windows(derived), dtype=np.float64)
+    elif source == "manual":
         ann = annotation.load(label_path)
         derived = annotation.derived_states(ann.spans)
         gt_s1 = np.asarray([s.center for s in ann.spans if s.kind == annotation.S1], dtype=np.float64)
@@ -97,7 +112,8 @@ def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
         group = circor_subject_group(wav_path.name)
 
     if not npz_path.is_file():
-        sig = condition_signal(audio.load_signal(wav_path), DEFAULT_CONFIG.signal)
+        if sig is None:
+            sig = condition_signal(audio.load_signal(wav_path), DEFAULT_CONFIG.signal)
         env = sig.envelope.astype(np.float32)
         env_peaks = extract_envelope_peaks(sig.envelope, sig.sample_rate, sig.noise_floor, DEFAULT_CONFIG.proposals)
         y_frames = spans_to_frame_labels(derived, len(sig.spectrogram), sig.frame_rate)
@@ -140,11 +156,12 @@ def prepare_training_cache(
     *,
     cache_dir: Path = CACHE_DIR,
     include_circor: bool = True,
+    include_ephnogram: bool = True,
     jobs: int = 10,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Prepare cached conditioned signals for training recordings and held-out manual test files.
 
-    Strictly excludes both the held-out Manual recordings (``benchmarking/manual_split.json``) and all 862 CirCor unseen-subject
+    Strictly excludes the people in the EPHNOGRAM final test, the held-out Manual recordings (``benchmarking/manual_split.json``) and all CirCor unseen-subject
     test recordings from the returned ``train_records`` list.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -169,6 +186,10 @@ def prepare_training_cache(
         circor_train, _ = split_circor_recordings(CIRCOR_TRAINING)
         for wav, tsv in circor_train:
             train_tasks.append(("circor", str(wav), str(tsv), str(cache_dir)))
+
+    if include_ephnogram and EPHNOGRAM_ROOT.is_dir():
+        for record in ephnogram.cohort_records(EPHNOGRAM_ROOT, "development"):
+            train_tasks.append(("ephnogram", str(record.header.with_suffix(".dat")), str(record.header), str(cache_dir)))
 
     with ProcessPoolExecutor(jobs, initializer=_init_worker) as ex:
         train_meta = list(ex.map(_prepare_one, train_tasks, chunksize=8))

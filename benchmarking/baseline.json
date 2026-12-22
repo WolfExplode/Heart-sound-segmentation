@@ -1,241 +1,1011 @@
 {
   "detector": "learned",
   "manual": {
-    "files": 102,
+    "files": 101,
     "failed": 0,
+    "bpm": {
+      "windows": 3982,
+      "median_error": 0.001,
+      "within_5bpm_pct": 99.096,
+      "mean_file_within_5bpm_pct": 98.97
+    },
+    "warnings": {
+      "flagged": 12,
+      "poor_s1": 0,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 3982,
+      "swapped": 1,
+      "swapped_pct": 0.025,
+      "files_affected": 1
+    },
     "s1": {
       "0.06": {
-        "tp": 83320,
-        "fn": 120,
-        "fp": 136,
-        "flip": 25,
-        "se": 99.856,
-        "ppv": 99.837,
-        "f1": 99.847,
-        "mean_file_f1": 99.678,
-        "worst_file_f1": 95.726
+        "tp": 82521,
+        "fn": 572,
+        "fp": 504,
+        "flip": 169,
+        "se": 99.312,
+        "ppv": 99.393,
+        "f1": 99.352,
+        "mean_file_f1": 99.561,
+        "worst_file_f1": 91.667
       },
       "0.1": {
-        "tp": 83353,
-        "fn": 87,
-        "fp": 103,
-        "flip": 33,
-        "se": 99.896,
-        "ppv": 99.877,
-        "f1": 99.886,
-        "mean_file_f1": 99.736,
-        "worst_file_f1": 95.726
+        "tp": 82625,
+        "fn": 468,
+        "fp": 400,
+        "flip": 232,
+        "se": 99.437,
+        "ppv": 99.518,
+        "f1": 99.477,
+        "mean_file_f1": 99.618,
+        "worst_file_f1": 91.667
       }
     },
     "s2": {
       "0.06": {
-        "tp": 82602,
-        "fn": 799,
-        "fp": 812,
-        "flip": 49,
-        "se": 99.042,
-        "ppv": 99.027,
-        "f1": 99.034,
-        "mean_file_f1": 98.503,
-        "worst_file_f1": 70.607
+        "tp": 81991,
+        "fn": 1063,
+        "fp": 989,
+        "flip": 163,
+        "se": 98.72,
+        "ppv": 98.808,
+        "f1": 98.764,
+        "mean_file_f1": 98.806,
+        "worst_file_f1": 83.333
       },
       "0.1": {
-        "tp": 83175,
-        "fn": 226,
-        "fp": 239,
-        "flip": 54,
-        "se": 99.729,
-        "ppv": 99.713,
-        "f1": 99.721,
-        "mean_file_f1": 99.422,
-        "worst_file_f1": 88.889
+        "tp": 82442,
+        "fn": 612,
+        "fp": 538,
+        "flip": 218,
+        "se": 99.263,
+        "ppv": 99.352,
+        "f1": 99.307,
+        "mean_file_f1": 99.33,
+        "worst_file_f1": 87.5
       }
     },
     "defects": {
-      "plausibility gate": 13
+      "plausibility gate": 12
     }
   },
   "manual_held_out": {
     "files": 26,
     "failed": 0,
+    "bpm": {
+      "windows": 1657,
+      "median_error": 0.001,
+      "within_5bpm_pct": 98.069,
+      "mean_file_within_5bpm_pct": 96.68
+    },
+    "warnings": {
+      "flagged": 5,
+      "poor_s1": 0,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 1657,
+      "swapped": 1,
+      "swapped_pct": 0.06,
+      "files_affected": 1
+    },
     "s1": {
       "0.06": {
-        "tp": 36979,
-        "fn": 78,
-        "fp": 97,
-        "flip": 17,
-        "se": 99.79,
-        "ppv": 99.738,
-        "f1": 99.764,
-        "mean_file_f1": 99.287,
-        "worst_file_f1": 95.726
+        "tp": 36537,
+        "fn": 520,
+        "fp": 462,
+        "flip": 162,
+        "se": 98.597,
+        "ppv": 98.751,
+        "f1": 98.674,
+        "mean_file_f1": 99.04,
+        "worst_file_f1": 91.667
       },
       "0.1": {
-        "tp": 36996,
-        "fn": 61,
-        "fp": 80,
-        "flip": 24,
-        "se": 99.835,
-        "ppv": 99.784,
-        "f1": 99.81,
-        "mean_file_f1": 99.378,
-        "worst_file_f1": 95.726
+        "tp": 36629,
+        "fn": 428,
+        "fp": 370,
+        "flip": 223,
+        "se": 98.845,
+        "ppv": 99.0,
+        "f1": 98.922,
+        "mean_file_f1": 99.171,
+        "worst_file_f1": 91.667
       }
     },
     "s2": {
       "0.06": {
-        "tp": 36614,
-        "fn": 429,
-        "fp": 449,
-        "flip": 39,
-        "se": 98.842,
-        "ppv": 98.789,
-        "f1": 98.815,
-        "mean_file_f1": 96.241,
-        "worst_file_f1": 70.607
+        "tp": 36296,
+        "fn": 747,
+        "fp": 690,
+        "flip": 150,
+        "se": 97.983,
+        "ppv": 98.134,
+        "f1": 98.059,
+        "mean_file_f1": 97.873,
+        "worst_file_f1": 83.333
       },
       "0.1": {
-        "tp": 36909,
-        "fn": 134,
-        "fp": 154,
-        "flip": 43,
-        "se": 99.638,
-        "ppv": 99.584,
-        "f1": 99.611,
-        "mean_file_f1": 98.701,
-        "worst_file_f1": 88.889
+        "tp": 36555,
+        "fn": 488,
+        "fp": 431,
+        "flip": 206,
+        "se": 98.683,
+        "ppv": 98.835,
+        "f1": 98.759,
+        "mean_file_f1": 98.758,
+        "worst_file_f1": 87.5
       }
     }
   },
   "manual_unseen_source": {
     "files": 18,
     "failed": 0,
+    "bpm": {
+      "windows": 1547,
+      "median_error": 0.001,
+      "within_5bpm_pct": 97.996,
+      "mean_file_within_5bpm_pct": 96.315
+    },
+    "warnings": {
+      "flagged": 5,
+      "poor_s1": 0,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 1547,
+      "swapped": 1,
+      "swapped_pct": 0.065,
+      "files_affected": 1
+    },
     "s1": {
       "0.06": {
-        "tp": 34676,
-        "fn": 68,
-        "fp": 94,
-        "flip": 16,
-        "se": 99.804,
-        "ppv": 99.73,
-        "f1": 99.767,
-        "mean_file_f1": 99.366,
-        "worst_file_f1": 97.207
+        "tp": 34235,
+        "fn": 509,
+        "fp": 458,
+        "flip": 161,
+        "se": 98.535,
+        "ppv": 98.68,
+        "f1": 98.607,
+        "mean_file_f1": 99.064,
+        "worst_file_f1": 91.667
       },
       "0.1": {
-        "tp": 34692,
-        "fn": 52,
-        "fp": 78,
-        "flip": 22,
-        "se": 99.85,
-        "ppv": 99.776,
-        "f1": 99.813,
-        "mean_file_f1": 99.451,
-        "worst_file_f1": 97.315
+        "tp": 34325,
+        "fn": 419,
+        "fp": 368,
+        "flip": 221,
+        "se": 98.794,
+        "ppv": 98.939,
+        "f1": 98.867,
+        "mean_file_f1": 99.152,
+        "worst_file_f1": 91.667
       }
     },
     "s2": {
       "0.06": {
-        "tp": 34345,
-        "fn": 389,
-        "fp": 415,
-        "flip": 37,
-        "se": 98.88,
-        "ppv": 98.806,
-        "f1": 98.843,
-        "mean_file_f1": 96.534,
-        "worst_file_f1": 70.607
+        "tp": 34014,
+        "fn": 720,
+        "fp": 668,
+        "flip": 148,
+        "se": 97.927,
+        "ppv": 98.074,
+        "f1": 98.0,
+        "mean_file_f1": 97.637,
+        "worst_file_f1": 83.333
       },
       "0.1": {
-        "tp": 34609,
-        "fn": 125,
-        "fp": 151,
-        "flip": 41,
-        "se": 99.64,
-        "ppv": 99.566,
-        "f1": 99.603,
-        "mean_file_f1": 98.446,
-        "worst_file_f1": 88.889
+        "tp": 34257,
+        "fn": 477,
+        "fp": 425,
+        "flip": 204,
+        "se": 98.627,
+        "ppv": 98.775,
+        "f1": 98.701,
+        "mean_file_f1": 98.591,
+        "worst_file_f1": 87.5
       }
     }
   },
   "circor_unseen": {
-    "files": 862,
+    "files": 769,
     "failed": 0,
+    "bpm": {
+      "windows": 1154,
+      "median_error": 0.738,
+      "within_5bpm_pct": 98.267,
+      "mean_file_within_5bpm_pct": 98.44
+    },
+    "warnings": {
+      "flagged": 78,
+      "poor_s1": 47,
+      "poor_s1_flagged": 21
+    },
+    "swaps": {
+      "windows": 1151,
+      "swapped": 29,
+      "swapped_pct": 2.52,
+      "files_affected": 29
+    },
     "s1": {
       "0.06": {
-        "tp": 16260,
-        "fn": 683,
-        "fp": 663,
-        "flip": 380,
-        "se": 95.969,
-        "ppv": 96.082,
-        "f1": 96.026,
-        "mean_file_f1": 94.356,
+        "tp": 14497,
+        "fn": 643,
+        "fp": 633,
+        "flip": 368,
+        "se": 95.753,
+        "ppv": 95.816,
+        "f1": 95.785,
+        "mean_file_f1": 93.739,
         "worst_file_f1": 0.0
       },
       "0.1": {
-        "tp": 16435,
-        "fn": 508,
-        "fp": 488,
-        "flip": 396,
-        "se": 97.002,
-        "ppv": 97.116,
-        "f1": 97.059,
-        "mean_file_f1": 95.301,
+        "tp": 14646,
+        "fn": 494,
+        "fp": 484,
+        "flip": 384,
+        "se": 96.737,
+        "ppv": 96.801,
+        "f1": 96.769,
+        "mean_file_f1": 94.649,
         "worst_file_f1": 0.0
       }
     },
     "s2": {
       "0.06": {
-        "tp": 16160,
-        "fn": 595,
-        "fp": 593,
-        "flip": 357,
-        "se": 96.449,
-        "ppv": 96.46,
-        "f1": 96.455,
-        "mean_file_f1": 94.685,
+        "tp": 14410,
+        "fn": 562,
+        "fp": 564,
+        "flip": 359,
+        "se": 96.246,
+        "ppv": 96.233,
+        "f1": 96.24,
+        "mean_file_f1": 94.185,
         "worst_file_f1": 0.0
       },
       "0.1": {
-        "tp": 16253,
-        "fn": 502,
-        "fp": 500,
-        "flip": 369,
-        "se": 97.004,
-        "ppv": 97.015,
-        "f1": 97.01,
-        "mean_file_f1": 95.306,
+        "tp": 14483,
+        "fn": 489,
+        "fp": 491,
+        "flip": 364,
+        "se": 96.734,
+        "ppv": 96.721,
+        "f1": 96.727,
+        "mean_file_f1": 94.688,
         "worst_file_f1": 0.0
+      }
+    }
+  },
+  "physionet_2016": {
+    "files": 479,
+    "failed": 0,
+    "bpm": {
+      "windows": 1226,
+      "median_error": 0.57,
+      "within_5bpm_pct": 90.538,
+      "mean_file_within_5bpm_pct": 91.132
+    },
+    "warnings": {
+      "flagged": 107,
+      "poor_s1": 53,
+      "poor_s1_flagged": 37
+    },
+    "swaps": {
+      "windows": 1223,
+      "swapped": 5,
+      "swapped_pct": 0.409,
+      "files_affected": 4
+    },
+    "s1": {
+      "0.06": {
+        "tp": 13404,
+        "fn": 975,
+        "fp": 1577,
+        "flip": 166,
+        "se": 93.219,
+        "ppv": 89.473,
+        "f1": 91.308,
+        "mean_file_f1": 92.205,
+        "worst_file_f1": 11.765
+      },
+      "0.1": {
+        "tp": 13685,
+        "fn": 694,
+        "fp": 1296,
+        "flip": 191,
+        "se": 95.174,
+        "ppv": 91.349,
+        "f1": 93.222,
+        "mean_file_f1": 93.997,
+        "worst_file_f1": 15.517
+      }
+    },
+    "s2": {
+      "0.06": {
+        "tp": 11816,
+        "fn": 2538,
+        "fp": 3007,
+        "flip": 826,
+        "se": 82.319,
+        "ppv": 79.714,
+        "f1": 80.995,
+        "mean_file_f1": 83.032,
+        "worst_file_f1": 0.0
+      },
+      "0.1": {
+        "tp": 12402,
+        "fn": 1952,
+        "fp": 2421,
+        "flip": 866,
+        "se": 86.401,
+        "ppv": 83.667,
+        "f1": 85.012,
+        "mean_file_f1": 87.057,
+        "worst_file_f1": 0.0
+      }
+    },
+    "by_set": {
+      "a": {
+        "s1": 98.831,
+        "s2": 96.692
+      },
+      "b": {
+        "s1": 95.72,
+        "s2": 89.738
+      },
+      "c": {
+        "s1": 95.575,
+        "s2": 91.553
+      },
+      "d": {
+        "s1": 96.283,
+        "s2": 93.396
+      },
+      "e": {
+        "s1": 99.127,
+        "s2": 98.197
+      },
+      "f": {
+        "s1": 81.793,
+        "s2": 59.594
       }
     }
   },
   "pascal": {
     "files": 105,
     "failed": 0,
+    "bpm": {
+      "windows": 91,
+      "median_error": 0.802,
+      "within_5bpm_pct": 97.802,
+      "mean_file_within_5bpm_pct": 97.753
+    },
+    "warnings": {
+      "flagged": 7,
+      "poor_s1": 17,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 91,
+      "swapped": 12,
+      "swapped_pct": 13.187,
+      "files_affected": 11
+    },
     "s1": {
       "0.06": {
-        "tp": 689,
-        "fn": 141,
-        "fp": 172,
-        "flip": 121,
-        "se": 83.012,
-        "ppv": 80.023,
-        "f1": 81.49,
-        "mean_file_f1": 84.564,
+        "tp": 690,
+        "fn": 140,
+        "fp": 162,
+        "flip": 120,
+        "se": 83.133,
+        "ppv": 80.986,
+        "f1": 82.045,
+        "mean_file_f1": 85.167,
         "worst_file_f1": 0.0
       },
       "0.1": {
-        "tp": 694,
-        "fn": 136,
-        "fp": 167,
-        "flip": 123,
-        "se": 83.614,
-        "ppv": 80.604,
-        "f1": 82.082,
-        "mean_file_f1": 85.214,
+        "tp": 696,
+        "fn": 134,
+        "fp": 156,
+        "flip": 120,
+        "se": 83.855,
+        "ppv": 81.69,
+        "f1": 82.759,
+        "mean_file_f1": 85.984,
         "worst_file_f1": 0.0
+      }
+    }
+  },
+  "ephnogram_dev": {
+    "files": 32,
+    "failed": 0,
+    "bpm": {
+      "windows": 4616,
+      "median_error": 0.319,
+      "within_5bpm_pct": 99.632,
+      "mean_file_within_5bpm_pct": 99.701
+    },
+    "warnings": {
+      "flagged": 0,
+      "poor_s1": 0,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 4616,
+      "swapped": 0,
+      "swapped_pct": 0.0,
+      "files_affected": 0
+    },
+    "s1": {
+      "0.06": {
+        "tp": 77581,
+        "fn": 882,
+        "fp": 848,
+        "flip": 27,
+        "se": 98.876,
+        "ppv": 98.919,
+        "f1": 98.897,
+        "mean_file_f1": 98.96,
+        "worst_file_f1": 89.728
+      },
+      "0.1": {
+        "tp": 78304,
+        "fn": 159,
+        "fp": 125,
+        "flip": 37,
+        "se": 99.797,
+        "ppv": 99.841,
+        "f1": 99.819,
+        "mean_file_f1": 99.796,
+        "worst_file_f1": 97.929
+      }
+    },
+    "people": 10,
+    "scored_hours": 12.54,
+    "by_rate": {
+      "under 100": {
+        "beats": 27765,
+        "found": 27665,
+        "swapped": 20
+      },
+      "100-130": {
+        "beats": 35123,
+        "found": 35092,
+        "swapped": 8
+      },
+      "130-160": {
+        "beats": 11223,
+        "found": 11206,
+        "swapped": 8
+      },
+      "160 and over": {
+        "beats": 4352,
+        "found": 4341,
+        "swapped": 1
+      }
+    },
+    "per_file": {
+      "ECGPCG0017": {
+        "activity": "Exercise: slow walk (7 min); fast walk (8 min); sit down and stand up (4 min); slow walk (6 min);rest",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 66,
+        "flagged": false
+      },
+      "ECGPCG0018": {
+        "activity": "Exercise: slow walk (7 min); fast walk (8 min); sit down and stand up (4 min); slow walk (6 min); rest",
+        "f1": 99.87,
+        "swapped_windows": 0,
+        "windows": 179,
+        "flagged": false
+      },
+      "ECGPCG0020": {
+        "activity": "Rest: laying on bed",
+        "f1": 99.9,
+        "swapped_windows": 0,
+        "windows": 103,
+        "flagged": false
+      },
+      "ECGPCG0021": {
+        "activity": "Rest: laying on bed",
+        "f1": 97.93,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0023": {
+        "activity": "Rest: laying on bed",
+        "f1": 99.9,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0024": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 35,
+        "flagged": false
+      },
+      "ECGPCG0025": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0031": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0032": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 99.94,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0034": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0036": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0037": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 98.54,
+        "swapped_windows": 0,
+        "windows": 176,
+        "flagged": false
+      },
+      "ECGPCG0042": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 99.92,
+        "swapped_windows": 0,
+        "windows": 178,
+        "flagged": false
+      },
+      "ECGPCG0044": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 99.97,
+        "swapped_windows": 0,
+        "windows": 162,
+        "flagged": false
+      },
+      "ECGPCG0046": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 164,
+        "flagged": false
+      },
+      "ECGPCG0047": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 99.62,
+        "swapped_windows": 0,
+        "windows": 176,
+        "flagged": false
+      },
+      "ECGPCG0049": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0051": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 99.79,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0055": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 99.87,
+        "swapped_windows": 0,
+        "windows": 168,
+        "flagged": false
+      },
+      "ECGPCG0058": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 99.98,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0064": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.95,
+        "swapped_windows": 0,
+        "windows": 179,
+        "flagged": false
+      },
+      "ECGPCG0065": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.96,
+        "swapped_windows": 0,
+        "windows": 153,
+        "flagged": false
+      },
+      "ECGPCG0066": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.97,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0067": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 178,
+        "flagged": false
+      },
+      "ECGPCG0068": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.97,
+        "swapped_windows": 0,
+        "windows": 174,
+        "flagged": false
+      },
+      "ECGPCG0012": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0013": {
+        "activity": "Rest: laying on bed",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 175,
+        "flagged": false
+      },
+      "ECGPCG0015": {
+        "activity": "Rest: laying on bed",
+        "f1": 99.97,
+        "swapped_windows": 0,
+        "windows": 178,
+        "flagged": false
+      },
+      "ECGPCG0004": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "ECGPCG0006": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "ECGPCG0008": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "ECGPCG0009": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 98.41,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      }
+    }
+  },
+  "ephnogram_test": {
+    "files": 32,
+    "failed": 0,
+    "bpm": {
+      "windows": 4691,
+      "median_error": 0.393,
+      "within_5bpm_pct": 99.68,
+      "mean_file_within_5bpm_pct": 99.719
+    },
+    "warnings": {
+      "flagged": 0,
+      "poor_s1": 0,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 4692,
+      "swapped": 0,
+      "swapped_pct": 0.0,
+      "files_affected": 0
+    },
+    "s1": {
+      "0.06": {
+        "tp": 80446,
+        "fn": 969,
+        "fp": 887,
+        "flip": 160,
+        "se": 98.81,
+        "ppv": 98.909,
+        "f1": 98.86,
+        "mean_file_f1": 98.816,
+        "worst_file_f1": 85.943
+      },
+      "0.1": {
+        "tp": 81001,
+        "fn": 414,
+        "fp": 332,
+        "flip": 178,
+        "se": 99.491,
+        "ppv": 99.592,
+        "f1": 99.542,
+        "mean_file_f1": 99.507,
+        "worst_file_f1": 94.131
+      }
+    },
+    "people": 11,
+    "scored_hours": 12.68,
+    "by_rate": {
+      "under 100": {
+        "beats": 25434,
+        "found": 25349,
+        "swapped": 35
+      },
+      "100-130": {
+        "beats": 37264,
+        "found": 36971,
+        "swapped": 123
+      },
+      "130-160": {
+        "beats": 11597,
+        "found": 11573,
+        "swapped": 15
+      },
+      "160 and over": {
+        "beats": 7120,
+        "found": 7108,
+        "swapped": 5
+      }
+    },
+    "per_file": {
+      "ECGPCG0022": {
+        "activity": "Rest: laying on bed",
+        "f1": 99.08,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0026": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 99.59,
+        "swapped_windows": 0,
+        "windows": 159,
+        "flagged": false
+      },
+      "ECGPCG0027": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0029": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 179,
+        "flagged": false
+      },
+      "ECGPCG0030": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0033": {
+        "activity": "Exercise: pedaling a stationary bicycle",
+        "f1": 99.97,
+        "swapped_windows": 0,
+        "windows": 91,
+        "flagged": false
+      },
+      "ECGPCG0035": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 167,
+        "flagged": false
+      },
+      "ECGPCG0038": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 177,
+        "flagged": false
+      },
+      "ECGPCG0039": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 178,
+        "flagged": false
+      },
+      "ECGPCG0041": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 99.69,
+        "swapped_windows": 0,
+        "windows": 109,
+        "flagged": false
+      },
+      "ECGPCG0043": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 99.76,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0045": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 177,
+        "flagged": false
+      },
+      "ECGPCG0048": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 98.71,
+        "swapped_windows": 0,
+        "windows": 176,
+        "flagged": false
+      },
+      "ECGPCG0050": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 99.97,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0052": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 99.9,
+        "swapped_windows": 0,
+        "windows": 140,
+        "flagged": false
+      },
+      "ECGPCG0053": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 97.97,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0054": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 99.59,
+        "swapped_windows": 0,
+        "windows": 152,
+        "flagged": false
+      },
+      "ECGPCG0056": {
+        "activity": "Exercise: Bruce protocol treadmill stress test",
+        "f1": 99.59,
+        "swapped_windows": 0,
+        "windows": 178,
+        "flagged": false
+      },
+      "ECGPCG0057": {
+        "activity": "Exercise: walking at constant speed (3.7 km/h)",
+        "f1": 94.13,
+        "swapped_windows": 0,
+        "windows": 161,
+        "flagged": false
+      },
+      "ECGPCG0059": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.83,
+        "swapped_windows": 0,
+        "windows": 179,
+        "flagged": false
+      },
+      "ECGPCG0060": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.86,
+        "swapped_windows": 0,
+        "windows": 177,
+        "flagged": false
+      },
+      "ECGPCG0061": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.87,
+        "swapped_windows": 0,
+        "windows": 174,
+        "flagged": false
+      },
+      "ECGPCG0062": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.99,
+        "swapped_windows": 0,
+        "windows": 179,
+        "flagged": false
+      },
+      "ECGPCG0069": {
+        "activity": "Exercise: bicycle stress test",
+        "f1": 99.95,
+        "swapped_windows": 0,
+        "windows": 138,
+        "flagged": false
+      },
+      "ECGPCG0010": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0011": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 176,
+        "flagged": false
+      },
+      "ECGPCG0014": {
+        "activity": "Rest: laying on bed",
+        "f1": 99.52,
+        "swapped_windows": 0,
+        "windows": 173,
+        "flagged": false
+      },
+      "ECGPCG0016": {
+        "activity": "Rest: laying on bed",
+        "f1": 99.89,
+        "swapped_windows": 0,
+        "windows": 180,
+        "flagged": false
+      },
+      "ECGPCG0005": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "ECGPCG0007": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 97.37,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "ECGPCG0003": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "ECGPCG0040": {
+        "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
       }
     }
   }

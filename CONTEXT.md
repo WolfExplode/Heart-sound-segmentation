@@ -22,8 +22,8 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 4. **State Timeline (`pcg.engine.timeline`)**: canonical non-overlapping `StateSpan`
    partition (`S1`, `systole`, `S2`, `diastole`), transient envelope edge alignment,
    and optional HF-noise repair with explicit beat provenance (`measured` vs `noise_repaired`).
-5. **Metrics & Defects (`pcg.engine.metrics`, `pcg.engine.defects`)**: single-clock BPM,
-   recovery window, HRR, HRV, and structural invariant verification.
+5. **Metrics & Defects (`pcg.engine.metrics`, `pcg.engine.defects`)**: single-clock BPM
+   (blank across gaps), recovery window, HRV, and structural invariant verification.
 
 ## Domain Glossary
 

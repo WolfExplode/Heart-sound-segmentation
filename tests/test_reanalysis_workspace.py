@@ -339,3 +339,38 @@ def test_rerun_during_first_open_waits_for_the_saved_analysis_settings(workspace
     release.set()
     assert _wait_until(lambda: bool(starts))
     assert starts == [{"channel": "left", "start_sec": 2.0}]
+
+
+def test_saving_never_silently_replaces_another_recordings_labels(workspace, tmp_path, monkeypatch):
+    workspace.settings.protected_folders = []
+    other = an.Annotation("other", 10, "recording.flac", (an.Span("S1", 5, 5.1),))
+    default = tmp_path / "recording.annotation.json"
+    an.save(other, default)
+    assert workspace.save_annotation()
+    assert an.load(default) == other
+    assert an.load(tmp_path / "recording.wav.annotation.json").fingerprint == "fp"
+
+    # A file picked by hand is replaced only after a warning.
+    workspace.settings.protected_folders = [str(tmp_path)]
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(default), ""))
+    answers = iter((QtWidgets.QMessageBox.StandardButton.No, QtWidgets.QMessageBox.StandardButton.Yes))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: next(answers))
+    assert not workspace.save_annotation()
+    assert an.load(default) == other
+    assert workspace.save_annotation()
+    assert an.load(default).fingerprint == "fp"
+
+
+def test_borrowed_labels_are_saved_as_a_copy(workspace, tmp_path, monkeypatch):
+    workspace.settings.protected_folders = []
+    source = tmp_path / "other.annotation.json"
+    an.save(an.Annotation("other", 10, "other.wav", (an.Span("S1", 5, 5.1),)), source)
+    monkeypatch.setattr(workspace, "analysis", object())
+    monkeypatch.setattr(workspace, "fingerprint", "fp")
+    monkeypatch.setattr(workspace, "_on_doc_changed", lambda: None)
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *a, **k: QtWidgets.QMessageBox.StandardButton.Yes)
+    workspace.open_annotation_file()
+    assert workspace.save_annotation()
+    assert an.load(source).fingerprint == "other"
+    assert an.load(tmp_path / "recording.annotation.json").fingerprint == "fp"

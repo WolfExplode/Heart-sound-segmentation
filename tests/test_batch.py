@@ -79,3 +79,22 @@ def test_parallel_run_fingerprints_in_workers_and_caches_them(tmp_path):
         fp = audio.fingerprint(p)
         assert fresh.fingerprints.lookup(p) == fp
         assert lib.latest(fp) is not None
+
+
+def test_annotated_recordings_match_audio_when_formats_share_a_name(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    from pcg import analysis, annotation, audio
+
+    for name, level in (("rec.flac", 0.1), ("rec.wav", 0.2)):
+        sf.write(tmp_path / name, np.full(800, level), 800, subtype="PCM_16")
+    lib = analysis.Library(tmp_path / "lib")
+    for name in ("rec.wav", "rec.flac"):
+        rec = tmp_path / name
+        fp = audio.fingerprint(rec)
+        annotation.save(annotation.Annotation(fp, 1.0, name), annotation.new_sidecar_path(rec, fp))
+    assert set(batch.annotated_recordings([tmp_path], lib)) == {
+        (tmp_path / "rec.wav", tmp_path / "rec.annotation.json"),
+        (tmp_path / "rec.flac", tmp_path / "rec.flac.annotation.json"),
+    }

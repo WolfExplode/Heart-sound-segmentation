@@ -49,7 +49,7 @@ def _annotation_weights(times: np.ndarray, sound_centers: np.ndarray, manual_ori
 
 
 def _extract_one(task: Tuple[Dict, np.ndarray, float]) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, Tuple[str, ...]]]:
-    meta, probs, circor_weight = task
+    meta, probs, source_weight = task
     with np.load(meta["npz"]) as d:
         env = d["envelope"].astype(np.float64)
         spec = d["spectrogram"].astype(np.float32)
@@ -78,7 +78,7 @@ def _extract_one(task: Tuple[Dict, np.ndarray, float]) -> Optional[Tuple[np.ndar
     if meta["source"] == "manual":
         w = _annotation_weights(times, sound_centers, manual_origin)
     else:
-        w = np.full(len(peaks), circor_weight, dtype=np.float32)
+        w = np.full(len(peaks), source_weight, dtype=np.float32)
     return ftable.values[valid], y[valid], w[valid], ftable.names
 
 
@@ -94,6 +94,7 @@ def main() -> int:
     ap.add_argument("--output", type=Path, default=S1_MODEL_PATH)
     ap.add_argument("--max-iter", type=int, default=400)
     ap.add_argument("--circor-weight", type=float, default=1.0)
+    ap.add_argument("--ephnogram-weight", type=float, default=0.4)
     ap.add_argument("--jobs", type=int, default=10)
     args = ap.parse_args()
 
@@ -102,12 +103,13 @@ def main() -> int:
     if not oof_path.is_file():
         raise FileNotFoundError(f"Missing {oof_path} — run training.train_frame_model first")
 
-    train_meta, _ = prepare_training_cache(cache_dir=args.work, include_circor=True, jobs=args.jobs)
+    train_meta, _ = prepare_training_cache(cache_dir=args.work, jobs=args.jobs)
     with np.load(oof_path) as data:
         keys = [str(k) for k in data["keys"].tolist()]
         oof = {k: data[f"p{i}"] for i, k in enumerate(keys)}
 
-    tasks = [(m, oof[m["key"]], args.circor_weight) for m in train_meta if m["key"] in oof]
+    weights = {"manual": 1.0, "circor": args.circor_weight, "ephnogram": args.ephnogram_weight}
+    tasks = [(m, oof[m["key"]], weights[m["source"]]) for m in train_meta if m["key"] in oof]
     print(f"Extracting named S1 features across {len(tasks)} training recordings...", flush=True)
     with ProcessPoolExecutor(args.jobs, initializer=_init_worker) as ex:
         rows = [r for r in ex.map(_extract_one, tasks, chunksize=8) if r is not None]

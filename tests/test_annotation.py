@@ -262,3 +262,19 @@ def test_from_states_leaves_out_s2_nobody_heard():
         [0.0, 0.3, 1.0, 1.3], [0.1, 0.4, 1.1, 1.4], ["S1", "S2", "S1", "S2"], sources=["", "nominal_s2", "", ""],
     )
     assert [s.kind for s in spans] == ["S1", "S1", "S2"]
+
+
+def test_new_sidecar_never_takes_another_recordings_file(tmp_path):
+    wav, flac = tmp_path / "rec.wav", tmp_path / "rec.flac"
+    first = an.new_sidecar_path(wav, "wav-fp")
+    assert first == an.sidecar_path(wav)
+    an.save(an.Annotation("wav-fp", 1.0, wav.name), first)
+    assert an.new_sidecar_path(wav, "wav-fp") == first
+
+    second = an.new_sidecar_path(flac, "flac-fp")
+    assert second.name == "rec.flac.annotation.json"
+    an.save(an.Annotation("flac-fp", 1.0, flac.name), second)
+    assert an.find_for_recording(flac, "flac-fp") == second and an.find_for_recording(wav, "wav-fp") == first
+
+    first.write_text("damaged", encoding="utf-8")  # unreadable labels are kept too
+    assert an.new_sidecar_path(wav, "wav-fp").name == "rec.wav.annotation.json"

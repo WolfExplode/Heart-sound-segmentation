@@ -1,16 +1,16 @@
 """Single-clock cardiac metrics derived strictly from canonical final S1 beats.
 
-Computes instantaneous & smoothed BPM, recovery window, HR trends, HRR, and
-windowed/global HRV (time + Lomb-Scargle frequency domain) on one unified clock.
+Computes instantaneous & smoothed BPM, the recovery window, and windowed/global HRV
+(time + Lomb-Scargle frequency domain) on one unified clock.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 from scipy.ndimage import median_filter
-from scipy.signal import find_peaks, lombscargle
+from scipy.signal import lombscargle
 
 from .config import MetricsConfig
 from .math_utils import (
@@ -188,98 +188,24 @@ def filter_instant_bpm_mad(
     return t1, b1
 
 
-def _find_major_trends(
-    times: np.ndarray, values: np.ndarray, min_duration: float, min_change: float, rising: bool,
-) -> List[Dict[str, float]]:
-    if len(times) < 2 or len(times) != len(values):
-        return []
-    mean_dt = float(np.nanmean(np.diff(times)))
-    dist = 5 if (not np.isfinite(mean_dt) or mean_dt <= 0) else max(1, int((min_duration / 2.0) / mean_dt))
-    peaks, _ = find_peaks(values, prominence=5, distance=dist)
-    troughs, _ = find_peaks(-values, prominence=5, distance=dist)
-    if len(peaks) == 0 or len(troughs) == 0:
-        return []
-    starts, ends = (troughs, peaks) if rising else (peaks, troughs)
-    out: List[Dict[str, float]] = []
-    for s_idx in starts:
-        nxt = ends[ends > s_idx]
-        if len(nxt) == 0:
-            continue
-        e_idx = int(nxt[0])
-        dur = float(times[e_idx] - times[s_idx])
-        sb, eb = float(values[s_idx]), float(values[e_idx])
-        change = (eb - sb) if rising else (sb - eb)
-        if dur >= min_duration and change >= min_change:
-            entry: Dict[str, float] = {
-                "start_time_sec": float(times[s_idx]),
-                "end_time_sec": float(times[e_idx]),
-                "start_bpm": sb,
-                "end_bpm": eb,
-                "duration_sec": dur,
-                "slope_bpm_per_sec": (eb - sb) / dur,
-            }
-            entry["bpm_increase" if rising else "bpm_decrease"] = change
-            out.append(entry)
-    out.sort(key=lambda r: r["slope_bpm_per_sec"], reverse=rising)
-    return out
-
-
-def _steepest_slope(
-    times: np.ndarray, values: np.ndarray, window_sec: float, rising: bool,
-) -> Optional[Dict[str, float]]:
-    if len(times) < 2 or len(times) != len(values):
-        return None
-    rel = times - times[0]
-    if rel[-1] < window_sec:
-        return None
-    best_slope = 0.0
-    best: Optional[Dict[str, float]] = None
-    for i in range(len(rel) - 1):
-        j = int(np.searchsorted(rel, rel[i] + window_sec, side="left"))
-        if j >= len(rel):
-            break
-        dur = float(rel[j] - rel[i])
-        if dur > 0:
-            slope = float((values[j] - values[i]) / dur)
-            if (rising and slope > best_slope) or (not rising and slope < best_slope):
-                best_slope = slope
-                best = {
-                    "start_time_sec": float(times[i]),
-                    "end_time_sec": float(times[j]),
-                    "start_bpm": float(values[i]),
-                    "end_bpm": float(values[j]),
-                    "slope_bpm_per_sec": slope,
-                    "duration_sec": dur,
-                }
-    return best
-
-
-def calculate_hrr(times: np.ndarray, values: np.ndarray, interval_sec: float = 60.0) -> Optional[Dict[str, float]]:
-    if len(times) < 2 or len(times) != len(values):
-        return None
-    peak_i = int(np.argmax(values))
-    peak_bpm, peak_t = float(values[peak_i]), float(times[peak_i])
-    check_t = peak_t + float(interval_sec)
-    if check_t > float(times[-1]):
-        return None
-    rec_bpm = float(np.interp(check_t, times, values))
-    return {
-        "peak_bpm": peak_bpm,
-        "peak_time_sec": peak_t,
-        "recovery_bpm": rec_bpm,
-        "recovery_check_time_sec": check_t,
-        "hrr_value_bpm": peak_bpm - rec_bpm,
-        "interval_sec": float(interval_sec),
-    }
+def _blank_gaps(t_grid: np.ndarray, bpm: np.ndarray, t_known: np.ndarray, max_gap_sec: float) -> np.ndarray:
+    """NaN wherever the curve would only bridge, or extend past, known BPM by more than *max_gap_sec*."""
+    right = np.searchsorted(t_known, t_grid, side="left")
+    before = np.r_[-np.inf, t_known][right]  # last known time before each grid point
+    after = np.r_[t_known, np.inf][right]
+    interior = np.isfinite(before) & np.isfinite(after)
+    distance = np.where(interior, after - before, np.minimum(t_grid - before, after - t_grid))
+    on_beat = after == t_grid
+    return np.where(on_beat | (distance <= max_gap_sec), bpm, np.nan)
 
 
 def find_recovery_window(
     times: np.ndarray, bpm_values: np.ndarray, cfg: MetricsConfig = MetricsConfig(),
 ) -> Tuple[Optional[float], Optional[float]]:
     """Locate peak HR and post-exertion recovery window on the canonical BPM curve."""
-    if len(times) < 2 or len(bpm_values) != len(times):
+    if len(times) < 2 or len(bpm_values) != len(times) or not np.any(np.isfinite(bpm_values)):
         return None, None
-    peak_i = int(np.argmax(bpm_values))
+    peak_i = int(np.nanargmax(bpm_values))
     if float(bpm_values[peak_i]) < cfg.recovery_phase_min_peak_bpm:
         return None, None
     peak_t = float(times[peak_i])
@@ -317,7 +243,10 @@ def calculate_metrics(
     apply_mad_filter: bool = True,
     repaired_s1: Optional[np.ndarray] = None,
 ) -> Optional[MetricsResult]:
-    """Compute unified BPM raster, HR trends, recovery window, and HRV from final S1 beats.
+    """Compute unified BPM raster, recovery window, and HRV from final S1 beats.
+
+    The BPM raster is NaN across stretches without beats, so nothing downstream can mistake a
+    line drawn over missing data for a measurement.
 
     *repaired_s1* lists the beats interpolated by noise repair: they carry BPM through a noisy
     stretch, but hold no real beat-to-beat timing, so HRV leaves them out.
@@ -328,7 +257,8 @@ def calculate_metrics(
 
     peak_times = peaks.astype(np.float64) / float(sample_rate)
     diffs = np.diff(peak_times)
-    valid = diffs > 1e-6
+    # A longer interval is a stretch without detected beats, not a very slow heartbeat.
+    valid = (diffs > 1e-6) & (diffs <= cfg.bpm_max_gap_sec)
     if not np.any(valid):
         return None
     instant_bpm = 60.0 / diffs[valid]
@@ -347,17 +277,12 @@ def calculate_metrics(
     if len(t_use) and len(smoothed_at_beats):
         t_grid = dense_time_grid(dur, STANDARD_DT_SEC)
         smoothed_bpm = rasterize_linear(t_use, smoothed_at_beats, t_grid, fallback=float(smoothed_at_beats[0]))
+        smoothed_bpm = _blank_gaps(t_grid, smoothed_bpm, t_use, cfg.bpm_max_gap_sec)
     else:
         t_grid = np.empty(0, dtype=np.float64)
         smoothed_bpm = np.empty(0, dtype=np.float64)
 
     peak_t, rec_end = find_recovery_window(t_grid, smoothed_bpm, cfg)
-    inclines = _find_major_trends(t_use, smoothed_at_beats, 10.0, 15.0, rising=True)
-    declines = _find_major_trends(t_use, smoothed_at_beats, 10.0, 15.0, rising=False)
-    hrr = calculate_hrr(t_use, smoothed_at_beats)
-    peak_i = int(np.argmax(smoothed_at_beats)) if len(smoothed_at_beats) else 0
-    peak_rec = _steepest_slope(t_use[peak_i:], smoothed_at_beats[peak_i:], 20.0, rising=False) if len(t_use) else None
-    peak_ex = _steepest_slope(t_use, smoothed_at_beats, 20.0, rising=True) if len(t_use) else None
 
     whrv = calculate_windowed_hrv(peaks, sample_rate, cfg, repaired_s1=repaired_s1)
     gfreq = (
@@ -387,11 +312,6 @@ def calculate_metrics(
         bpm_times=t_grid,
         smoothed_bpm=smoothed_bpm,
         bpm_summary=bpm_summary(smoothed_bpm),
-        major_inclines=inclines,
-        major_declines=declines,
-        hrr_stats=hrr,
-        peak_recovery_stats=peak_rec,
-        peak_exertion_stats=peak_ex,
         windowed_hrv=whrv,
         hrv_global_freq=gfreq,
         hrv_summary=hrv_summary,

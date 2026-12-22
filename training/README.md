@@ -1,7 +1,7 @@
 # Training Pipeline
 
 All three production models are trained cleanly from canonical `.annotation.json`
-files and the CirCor training split (subject-disjoint from the 862 unseen test
+files, the EPHNOGRAM development people and the CirCor training split (patient-disjoint from the unseen test
 recordings), sharing the exact pure-NumPy signal conditioning and named feature
 extractors used at inference.
 
@@ -23,6 +23,13 @@ Each exported `.npz` in `pcg/engine/models/` embeds `schema_version` and
 PyTorch/scikit-learn before saving.
 
 ## Data
+
+Three sources are used. FrameNet draws 45% of its crops from the manual recordings, 25% from CirCor and 30% from
+the EPHNOGRAM development people, who supply rest, cycling, walking and treadmill recordings.
+
+EPHNOGRAM has no sound labels, so `benchmarking/ephnogram.py` makes them: the ECG gives each beat, and the
+median envelope of about 30 surrounding beats shows how long after it S1 and S2 come. Footsteps are not in step
+with the heart and drop out. The S2 regressor does not use them, because they are averages over many beats.
 
 The manual recordings used are the `train` list in
 [manual_split.json](../benchmarking/manual_split.json); see

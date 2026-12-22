@@ -37,6 +37,8 @@ except ImportError:  # pragma: no cover
 from .config import SignalConfig
 from .types import AudioSignal, ConditionedSignal, NoiseSegment
 
+_NO_NOISE_ENVELOPE = "High-frequency noise envelope failed; continuing without noise removal or repair: %s"
+
 
 def _hilbert_envelope(x: np.ndarray) -> np.ndarray:
     """Analytic-signal magnitude, zero-padded to an FFT-friendly length.
@@ -132,7 +134,8 @@ def _detect_and_remove_hum(audio: np.ndarray, sample_rate: int, cfg: SignalConfi
     try:
         nperseg = max(256, min(len(audio), int(sample_rate * cfg.hum_psd_window_sec)))
         freqs, psd = welch(audio, fs=sample_rate, nperseg=nperseg)
-    except Exception:
+    except Exception as exc:
+        logging.warning("Hum detection failed; continuing without it: %s", exc)
         return audio, None
 
     mask = (freqs >= cfg.hum_min_freq_hz) & (freqs <= cfg.hum_max_freq_hz)
@@ -159,7 +162,8 @@ def _detect_and_remove_hum(audio: np.ndarray, sample_rate: int, cfg: SignalConfi
     try:
         b, a = iirnotch(hum_hz / (sample_rate / 2.0), Q=cfg.hum_notch_q)
         return filtfilt(b, a, audio), hum_hz
-    except Exception:
+    except Exception as exc:
+        logging.warning("Hum removal at %.1f Hz failed; continuing without it: %s", hum_hz, exc)
         return audio, None
 
 
@@ -372,7 +376,8 @@ def _compute_inverse_band_envelope(
             work_sr = int(max(cfg.inverse_band_working_sample_rate, min_inv_sr))
             audio_work = _resample(raw_samples, raw_sr, work_sr).astype(np.float64, copy=False)
         audio_work = _trim_start(audio_work, work_sr, max(0.0, cfg.analysis_start_sec))
-    except Exception:
+    except Exception as exc:
+        logging.warning(_NO_NOISE_ENVELOPE, exc)
         return None
     if audio_work.size == 0:
         return None
@@ -390,7 +395,8 @@ def _compute_inverse_band_envelope(
             numtaps += 1
         fir_b = firls(numtaps, bands, desired, fs=float(work_sr))
         hp = filtfilt(fir_b, 1.0, audio_work)
-    except Exception:
+    except Exception as exc:
+        logging.warning(_NO_NOISE_ENVELOPE, exc)
         return None
     if hp.size == 0:
         return None
@@ -406,7 +412,8 @@ def _compute_inverse_band_envelope(
         elif inv_env.size < n_expect:
             inv_env = np.pad(inv_env, (0, n_expect - inv_env.size), mode="edge")
         return inv_env
-    except Exception:
+    except Exception as exc:
+        logging.warning(_NO_NOISE_ENVELOPE, exc)
         return None
 
 

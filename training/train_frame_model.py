@@ -1,7 +1,8 @@
 """Train the dilated 1-D FrameNet on GPU (PyTorch) and export schema-validated NumPy weights.
 
 Uses canonical ``.annotation.json`` Manual recordings (75% train split) + CirCor training
-split (1,000 recordings, subject-disjoint from the 862 CirCor unseen test recordings).
+split (1,000 recordings, patient-disjoint from the CirCor unseen test recordings) + the EPHNOGRAM
+development people (labels from their ECG).
 Produces:
   - ``pcg/engine/models/frame_model.npz`` (final model trained on all training folds)
   - ``outputs/train_cache/frame_oof.npz`` (4-fold source/subject-grouped OOF predictions)
@@ -29,7 +30,10 @@ from training.datasets import (
     prepare_training_cache,
 )
 
-DILATIONS = (1, 2, 4, 8, 16, 32, 1, 2, 4, 8)
+# Sees about 1.6 s to each side, so a beat hidden by noise can be read from its neighbours.
+DILATIONS = (1, 2, 4, 8, 16, 32, 64, 1, 2, 4, 8, 16)
+# Share of the training crops drawn from each source.
+SOURCE_SHARES = {"manual": 0.45, "circor": 0.25, "ephnogram": 0.30}
 
 
 class FrameNet(nn.Module):
@@ -72,27 +76,19 @@ class FrameNet(nn.Module):
 
 
 class _CropSampler:
-    """Balanced random crop sampler across Manual and CirCor recordings with SpecAugment."""
+    """Random crops with SpecAugment. Each source gets a fixed share, spread over its labelled time."""
 
-    def __init__(self, records: Sequence[Dict], seed: int, circor_share: float = 0.35):
+    def __init__(self, records: Sequence[Dict], seed: int, shares: Dict[str, float]):
         self.rng = np.random.default_rng(seed)
-        manual = [r for r in records if r["source"] == "manual" and len(r["labelled_at"]) > 0]
-        circor = [r for r in records if r["source"] == "circor" and len(r["labelled_at"]) > 0]
-        m_w = np.asarray([len(r["labelled_at"]) for r in manual], dtype=np.float64)
-        c_w = np.asarray([len(r["labelled_at"]) for r in circor], dtype=np.float64)
-
-        if len(manual) and len(circor):
-            self.records = manual + circor
-            self.probs = np.concatenate([
-                (1.0 - circor_share) * (m_w / m_w.sum()),
-                circor_share * (c_w / c_w.sum()),
-            ])
-        elif len(manual):
-            self.records = manual
-            self.probs = m_w / m_w.sum()
-        else:
-            self.records = circor
-            self.probs = c_w / c_w.sum()
+        self.records, weights = [], []
+        for source, share in shares.items():
+            rows = [r for r in records if r["source"] == source and len(r["labelled_at"]) > 0]
+            if rows and share > 0:
+                w = np.asarray([len(r["labelled_at"]) for r in rows], dtype=np.float64)
+                self.records.extend(rows)
+                weights.append(share * w / w.sum())
+        self.probs = np.concatenate(weights)
+        self.probs /= self.probs.sum()
 
     def fill(self, xb: np.ndarray, yb: np.ndarray) -> None:
         rng, n_in, crop = self.rng, xb.shape[1], xb.shape[2]
@@ -142,15 +138,16 @@ def train_one(
     width: int = 48,
     crop: int = 1000,
     batch: int = 32,
-    circor_share: float = 0.35,
+    shares: Dict[str, float] = SOURCE_SHARES,
+    dilations: Sequence[int] = DILATIONS,
 ) -> FrameNet:
     torch.manual_seed(seed)
     n_in = records[0]["x"].shape[1]
-    net = FrameNet(n_in, width=width).to(device)
+    net = FrameNet(n_in, width=width, dilations=dilations).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=steps, pct_start=0.1)
     class_weight = torch.tensor([1.0, 2.0, 2.0], device=device)
-    sampler = _CropSampler(records, seed, circor_share=circor_share)
+    sampler = _CropSampler(records, seed, shares)
 
     use_cuda = torch.device(device).type == "cuda"
     buffers = [
@@ -214,7 +211,6 @@ def main() -> int:
     ap.add_argument("--folds", type=int, default=4)
     ap.add_argument("--steps", type=int, default=3500)
     ap.add_argument("--width", type=int, default=48)
-    ap.add_argument("--circor-share", type=float, default=0.35)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--output", type=Path, default=FRAME_MODEL_PATH)
@@ -224,20 +220,21 @@ def main() -> int:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     t0 = time.perf_counter()
     print(f"Preparing signal cache (device={device})...", flush=True)
-    train_meta, held_meta = prepare_training_cache(cache_dir=args.work, include_circor=True, jobs=args.jobs)
+    train_meta, held_meta = prepare_training_cache(cache_dir=args.work, jobs=args.jobs)
     train_recs = _load_arrays(train_meta)
     held_recs = _load_arrays(held_meta)
     print(
         f"Loaded {len(train_recs)} train ({sum(r['source']=='manual' for r in train_recs)} manual, "
-        f"{sum(r['source']=='circor' for r in train_recs)} circor) + {len(held_recs)} held-out manual "
+        f"{sum(r['source']=='circor' for r in train_recs)} circor, "
+        f"{sum(r['source']=='ephnogram' for r in train_recs)} ephnogram) + {len(held_recs)} held-out manual "
         f"in {time.perf_counter() - t0:.1f}s",
         flush=True,
     )
 
-    # Separate balanced group folds for manual and circor so every fold covers both sources cleanly
-    m_folds = assign_balanced_group_folds([r for r in train_recs if r["source"] == "manual"], args.folds)
-    c_folds = assign_balanced_group_folds([r for r in train_recs if r["source"] == "circor"], args.folds)
-    fold_of = {**m_folds, **c_folds}
+    # Balance the folds within each source, so every fold covers all of them
+    fold_of: Dict[str, int] = {}
+    for source in SOURCE_SHARES:
+        fold_of.update(assign_balanced_group_folds([r for r in train_recs if r["source"] == source], args.folds))
 
     oof: Dict[str, np.ndarray] = {}
     fold_reports = []
@@ -245,20 +242,22 @@ def main() -> int:
         tf = time.perf_counter()
         tr = [r for r in train_recs if fold_of[r["group"]] != k]
         va = [r for r in train_recs if fold_of[r["group"]] == k]
-        net = train_one(tr, args.steps, args.seed + k, device, width=args.width, circor_share=args.circor_share)
+        net = train_one(tr, args.steps, args.seed + k, device, width=args.width)
         va_probs = [predict_torch(net, r["x"], device) for r in va]
         for r, p in zip(va, va_probs):
             oof[r["key"]] = p
-        m_va = [(r, p) for r, p in zip(va, va_probs) if r["source"] == "manual"]
-        c_va = [(r, p) for r, p in zip(va, va_probs) if r["source"] == "circor"]
-        mf1 = _quick_s1_f1([r for r, _ in m_va], [p for _, p in m_va]) if m_va else 0.0
-        cf1 = _quick_s1_f1([r for r, _ in c_va], [p for _, p in c_va]) if c_va else 0.0
-        fold_reports.append({"fold": k, "manual_f1_60ms": round(mf1, 3), "circor_f1_60ms": round(cf1, 3), "sec": round(time.perf_counter() - tf, 1)})
-        print(f"  fold {k}: manual S1 F1@60ms={mf1:.2f}%  circor S1 F1@60ms={cf1:.2f}%  ({time.perf_counter() - tf:.1f}s)", flush=True)
+        scores = {}
+        for source in SOURCE_SHARES:
+            rows = [(r, p) for r, p in zip(va, va_probs) if r["source"] == source]
+            if rows:
+                scores[source] = round(_quick_s1_f1([r for r, _ in rows], [p for _, p in rows]), 3)
+        sec = round(time.perf_counter() - tf, 1)
+        fold_reports.append({"fold": k, "s1_f1_60ms": scores, "sec": sec})
+        print(f"  fold {k}: S1 F1@60ms " + "  ".join(f"{n}={v:.2f}%" for n, v in scores.items()) + f"  ({sec}s)", flush=True)
 
     # Train final model on all training recordings
     tf = time.perf_counter()
-    final_net = train_one(train_recs, args.steps, args.seed + 100, device, width=args.width, circor_share=args.circor_share)
+    final_net = train_one(train_recs, args.steps, args.seed + 100, device, width=args.width)
     weights = final_net.export_weights()
 
     # Verify NumPy inference matches exact FP32 PyTorch CPU output (avoids Ampere TF32 rounding)
@@ -285,7 +284,8 @@ def main() -> int:
         "device": device,
         "steps": args.steps,
         "width": args.width,
-        "circor_share": args.circor_share,
+        "source_shares": SOURCE_SHARES,
+        "dilations": DILATIONS,
         "folds": fold_reports,
         "held_out_manual_f1_60ms": round(held_f1, 3),
         "total_sec": round(time.perf_counter() - t0, 1),

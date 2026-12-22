@@ -82,12 +82,13 @@ def main() -> int:
     if not oof_path.is_file():
         raise FileNotFoundError(f"Missing {oof_path} — run training.train_frame_model first")
 
-    train_meta, _ = prepare_training_cache(cache_dir=args.work, include_circor=True, jobs=args.jobs)
+    train_meta, _ = prepare_training_cache(cache_dir=args.work, jobs=args.jobs)
     with np.load(oof_path) as data:
         keys = [str(k) for k in data["keys"].tolist()]
         oof = {k: data[f"p{i}"] for i, k in enumerate(keys)}
 
-    tasks = [(m, oof[m["key"]], args.manual_weight) for m in train_meta if m["key"] in oof]
+    tasks = [(m, oof[m["key"]], args.manual_weight) for m in train_meta
+             if m["key"] in oof and m["source"] != "ephnogram"]  # its S2 times are averages over many beats
     print(f"Extracting named S2 cycle features across {len(tasks)} recordings...", flush=True)
     with ProcessPoolExecutor(args.jobs, initializer=_init_worker) as ex:
         rows = [r for r in ex.map(_extract_one, tasks, chunksize=8) if r is not None]

@@ -110,6 +110,7 @@ class DecoderConfig:
     # S2 placement inside decoded S1 -> S1 cycles
     s2_search_min_sec: float = 0.065
     s2_search_max_sec: float = 0.45
+    s2_frame_trust_prob: float = 0.5  # FrameNet P(S2) that overrides the regressor's delay
     # An S2 failing any of these within 50 ms of its predicted time is inaudible: a Lone S1 cycle.
     s2_audible_min_prob: float = 0.10
     s2_audible_floor_ratio: float = 1.5
@@ -160,6 +161,7 @@ class MetricsConfig:
     """Single-clock BPM smoothing, recovery detection, and HRV windows."""
 
     output_smoothing_window_sec: float = 3.0
+    bpm_max_gap_sec: float = 4.0  # BPM is left blank across longer stretches without usable beats
     instant_bpm_outlier_window_sec: float = 8.0
     instant_bpm_outlier_mad_k: float = 8.0
     recovery_phase_duration_sec: float = 120.0

@@ -5,7 +5,15 @@ import numpy as np
 
 from benchmarking import split
 from benchmarking.run_benchmark import _cohort, _failed_counts
-from benchmarking.scoring import filter_to_windows, score_file
+from benchmarking.scoring import (
+    beats_by_rate,
+    bpm_errors,
+    filter_to_windows,
+    load_physionet2016_mat,
+    score_file,
+    split_circor_recordings,
+    swapped_windows,
+)
 from pcg import annotation as an
 
 
@@ -38,11 +46,43 @@ def test_filter_to_windows_matches_brute_force():
 
 def test_failed_analysis_counts_every_beat_as_missed():
     failed = {"failed": True, **_failed_counts({"s1": [1.0, 2.0, 3.0]})}
-    perfect = {"failed": False, "s1": {str(t): v for t, v in score_file([1.0], [1.0], []).items()}}
+    perfect = {"failed": False, "s1": {str(t): v for t, v in score_file([1.0], [1.0], []).items()},
+               "flagged": False, "bpm_errors": [], "swapped": (0, 0)}
     out = _cohort([failed, perfect], "s1")
     assert out["failed"] == 1 and out["files"] == 2
     assert out["s1"]["0.1"]["fn"] == 3
     assert out["s1"]["0.1"]["mean_file_f1"] == 50.0 and out["s1"]["0.1"]["worst_file_f1"] == 0.0
+
+
+def test_bpm_error_measures_rate_not_labels():
+    beats = np.arange(0.0, 30.0, 0.5)  # 120 BPM
+    assert np.allclose(bpm_errors(beats, beats + 0.2), 0.0)  # every S2 called S1: wrong labels, right rate
+    assert np.allclose(bpm_errors(beats, beats[::2]), 60.0)
+    assert bpm_errors(beats, []) == [float("inf")] * 3
+    assert bpm_errors([1.0], [1.0]) == []
+
+
+def test_circor_split_recognises_a_patient_with_two_ids(tmp_path):
+    root = tmp_path / "training_data"
+    root.mkdir()
+    ids = [str(10000 + i) for i in range(1100)]
+    for i in ids:
+        (root / f"{i}_AV.tsv").touch()
+        (root / f"{i}_AV.wav").touch()
+    csv_path = tmp_path / "training_data.csv"
+    csv_path.write_text("Patient ID,Additional ID\n", encoding="utf-8")
+    train, test = split_circor_recordings(root)
+    assert (len(train), len(test)) == (1000, 100)
+
+    def patient(pair):
+        return pair[0].stem.split("_")[0]
+
+    # One link written on the training patient's row, one on the test patient's.
+    csv_path.write_text(
+        f"Patient ID,Additional ID\n{patient(train[0])},{patient(test[0])}.0\n"
+        f"{patient(test[1])},{patient(train[1])}\n{patient(test[2])},nan\n", encoding="utf-8")
+    train_after, test_after = split_circor_recordings(root)
+    assert train_after == train and test_after == test[2:]
 
 
 def test_committed_split_is_disjoint():
@@ -78,3 +118,34 @@ def test_split_follows_audio_not_filenames(tmp_path, monkeypatch):
     assert not split.is_excluded(other[1])
     (tmp_path / "x" / "do not benchmark using these files").touch()
     assert split.is_excluded(other[1])
+
+
+def test_swapped_windows_count_only_wrong_way_round_stretches():
+    s1 = np.arange(0.0, 40.0, 0.5)
+    s2 = s1 + 0.25
+    assert swapped_windows(s1, s1, s2) == (0, 4)
+    assert swapped_windows(s1, s2, s1) == (4, 4)
+    assert swapped_windows(s1, [], []) == (0, 4)  # missed is not swapped
+    half = s1 < 20
+    assert swapped_windows(s1, np.where(half, s1, s2), np.where(half, s2, s1)) == (2, 4)
+
+
+def test_beats_by_rate_separates_heart_rates():
+    slow, fast = np.arange(0.0, 60.0, 1.0), np.arange(100.0, 130.0, 0.4)  # 60 and 150 BPM
+    out = beats_by_rate(np.r_[slow, fast], slow, fast, (100, 130, 160))
+    assert out["under 100"] == {"beats": 60, "found": 60, "swapped": 0}
+    assert out["130-160"] == {"beats": 75, "found": 0, "swapped": 75}
+    assert out["100-130"]["beats"] == out["160 and over"]["beats"] == 0
+
+
+def test_physionet_labels_drop_noise_and_cut_off_sounds(tmp_path):
+    from scipy.io import savemat
+
+    states = [(1, "S1"), (201, "(N"), (401, "S1"), (601, "systole"), (1001, "S2"), (1201, "diastole"), (2001, "S1")]
+    rows = np.empty((len(states), 2), dtype=object)
+    for i, (start, state) in enumerate(states):
+        rows[i] = start, state
+    savemat(tmp_path / "x.mat", {"state_ans": rows})
+    assert load_physionet2016_mat(tmp_path / "x.mat") == [
+        (0.2, 0.3, "S1"), (0.3, 0.5, "systole"), (0.5, 0.6, "S2"), (0.6, 1.0, "diastole"),
+    ]

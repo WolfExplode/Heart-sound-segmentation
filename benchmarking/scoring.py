@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 import wave
 
+import numpy as np
+
 DEFAULT_TOLERANCES_SEC: Tuple[float, ...] = (0.06, 0.10)
 Span = Tuple[float, float, str]  # (start_sec, end_sec, state)
 CODE_TO_STATE = {1: "S1", 2: "systole", 3: "S2", 4: "diastole"}
@@ -120,15 +122,143 @@ def labeled_windows(spans: Sequence[Span]) -> List[Tuple[float, float]]:
     return windows
 
 
+def bpm_errors(
+    ref: Sequence[float], pred: Sequence[float], *, window_sec: float = 10.0, min_beats: int = 4, max_rr_sec: float = 3.0,
+) -> List[float]:
+    """Absolute heart-rate error in each window of the recording that has enough reference beats.
+
+    Heart rate is 60 over the median S1-S1 interval. A window where the prediction has no usable
+    interval counts as an infinite error. Unlike F1, this ignores S1/S2 swaps that keep the rhythm.
+    """
+    ref_t, pred_t = np.sort(np.asarray(ref, dtype=float)), np.sort(np.asarray(pred, dtype=float))
+    if len(ref_t) < min_beats:
+        return []
+
+    def rate(t: np.ndarray) -> Optional[float]:
+        rr = np.diff(t)
+        rr = rr[(rr > 0) & (rr <= max_rr_sec)]
+        return 60.0 / float(np.median(rr)) if len(rr) else None
+
+    out: List[float] = []
+    start = float(ref_t[0])
+    while start <= ref_t[-1]:
+        lo, hi = start - 0.1, start + window_sec - 0.1
+        r = ref_t[(ref_t >= lo) & (ref_t < hi)]
+        truth = rate(r) if len(r) >= min_beats else None
+        if truth is not None:
+            guess = rate(pred_t[(pred_t >= lo) & (pred_t < hi)])
+            out.append(abs(guess - truth) if guess is not None else float("inf"))
+        start += window_sec
+    return out
+
+
+def _flipped(ref: Sequence[float], pred: Sequence[float], opposite: Sequence[float], tol: float) -> List[bool]:
+    """Per reference beat (sorted), True if it was missed but the opposite sound was reported there."""
+    pred, opposite = sorted(pred), sorted(opposite)
+    matched, _ = _greedy_match(ref, pred, tol)
+    return [
+        j is None and bisect_left(opposite, r - tol) < bisect_right(opposite, r + tol) for r, j in zip(ref, matched)
+    ]
+
+
+def swapped_windows(
+    ref: Sequence[float], pred: Sequence[float], opposite: Sequence[float],
+    *, tol: float = 0.1, window_sec: float = 10.0, min_beats: int = 4,
+) -> Tuple[int, int]:
+    """``(swapped, total)`` windows: swapped means at least half the reference beats carry the opposite label."""
+    ref = sorted(ref)
+    if not ref:
+        return 0, 0
+    windows: Dict[int, List[bool]] = defaultdict(list)
+    for r, flip in zip(ref, _flipped(ref, pred, opposite, tol)):
+        windows[int((r - ref[0]) // window_sec)].append(flip)
+    scored = [w for w in windows.values() if len(w) >= min_beats]
+    return sum(2 * sum(w) >= len(w) for w in scored), len(scored)
+
+
+def beats_by_rate(
+    ref: Sequence[float], pred: Sequence[float], opposite: Sequence[float],
+    limits: Sequence[int], *, tol: float = 0.1, max_rr_sec: float = 3.0,
+) -> Dict[str, Dict[str, int]]:
+    """Reference beats, and how many were found or swapped, per heart-rate band (BPM *limits* between bands)."""
+    names = [f"under {limits[0]}", *(f"{a}-{b}" for a, b in zip(limits, limits[1:])), f"{limits[-1]} and over"]
+    out = {n: {"beats": 0, "found": 0, "swapped": 0} for n in names}
+    ref = sorted(ref)
+    if len(ref) < 2:
+        return out
+    matched, _ = _greedy_match(ref, sorted(pred), tol)
+    flips = _flipped(ref, pred, opposite, tol)
+    for i in range(len(ref)):
+        rr = [b - a for a, b in zip(ref[max(0, i - 4) : i + 5], ref[max(0, i - 4) + 1 : i + 5]) if b - a <= max_rr_sec]
+        if not rr:
+            continue
+        band = out[names[bisect_right(limits, 60.0 / float(np.median(rr)))]]
+        band["beats"] += 1
+        band["found"] += matched[i] is not None
+        band["swapped"] += flips[i]
+    return out
+
+
+def circor_other_ids(csv_path: Path | str) -> Dict[str, str]:
+    """Second ID of every CirCor patient recorded in both campaigns, in both directions."""
+    out: Dict[str, str] = {}
+    with open(csv_path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            other = (row.get("Additional ID") or "").strip()
+            if other and other.lower() != "nan":
+                a, b = row["Patient ID"].strip(), str(int(float(other)))
+                out[a], out[b] = b, a
+    return out
+
+
 def split_circor_recordings(root: Path | str) -> Tuple[List[Tuple[Path, Path]], List[Tuple[Path, Path]]]:
-    """Deterministic subject-disjoint split matching the original CirCor benchmark (1000 train, 862 unseen test)."""
+    """Deterministic patient-disjoint split: the 1000 recordings the models train on, and the unseen test set.
+
+    Patients recorded in both CirCor campaigns have two IDs, so a test recording is also dropped
+    when its patient was trained on under the other one.
+    """
     root_p = Path(root)
     recs = [(tsv.with_suffix(".wav"), tsv) for tsv in sorted(root_p.glob("*.tsv")) if tsv.with_suffix(".wav").is_file()]
     random.Random(0).shuffle(recs)
     train = recs[:1000]
     train_subjects = {wav.stem.split("_")[0] for wav, _ in train}
+    other_id = circor_other_ids(root_p.parent / "training_data.csv")
+    train_subjects |= {other_id[s] for s in train_subjects if s in other_id}
     test = [(wav, tsv) for wav, tsv in recs if wav.stem.split("_")[0] not in train_subjects]
     return train, test
+
+
+def load_physionet2016_mat(path: Path | str) -> List[Span]:
+    """Hand-corrected states of one PhysioNet 2016 recording, without noise and cut-off sounds."""
+    from scipy.io import loadmat
+
+    rate = 2000.0
+    rows = loadmat(path, simplify_cells=True)["state_ans"].reshape(-1, 2)
+    return [
+        ((int(a) - 1) / rate, (int(b) - 1) / rate, state)
+        for (a, state), (b, following) in zip(rows, rows[1:])
+        if state in CODE_TO_STATE.values() and b > a
+        and (state != "S1" or following == "systole")
+        and (state != "S2" or following == "diastole")
+    ]
+
+
+def physionet2016_recordings(root: Path | str, per_set: Optional[int] = 100) -> List[Tuple[str, Path, Path]]:
+    """``(set, wav, labels)`` for a fixed random sample of up to *per_set* labelled recordings per training set."""
+    root_p = Path(root)
+    out: List[Tuple[str, Path, Path]] = []
+    for name in "abcdef":
+        labels = sorted((root_p / "annotations" / "hand_corrected" / f"training-{name}_StateAns").glob("*.mat"))
+        random.Random(0).shuffle(labels)
+        taken = 0
+        for mat in labels:
+            if per_set is not None and taken >= per_set:
+                break
+            wav = root_p / f"training-{name}" / (mat.stem.split("_")[0] + ".wav")
+            if wav.is_file() and s1_centers(load_physionet2016_mat(mat)):
+                out.append((name, wav, mat))
+                taken += 1
+    return out
 
 
 def load_pascal_tasks(root: Path | str) -> List[Tuple[str, Path, List[float]]]:
