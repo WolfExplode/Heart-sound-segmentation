@@ -1,8 +1,6 @@
 """Unified training dataset preparation using canonical pcg.annotation and pcg.audio.
 
-Caches conditioned signals (spectrogram, envelope, envelope peaks) under
-``outputs/train_cache/`` so FrameNet, S1 scorer, and S2 regressor training all
-consume the exact same pure-engine preprocessing with zero legacy CSV dependencies.
+Caches each recording's spectrogram and labels under ``outputs/train_cache/``, using the engine's own preprocessing.
 """
 from __future__ import annotations
 
@@ -35,15 +33,15 @@ from benchmarking.scoring import (
 )
 from benchmarking.split import held_out_annotations, load_split, manual_pairs, source_group
 from pcg import annotation, audio
-from pcg.engine import proposals, signal
+from pcg.engine import signal
 from pcg.engine.config import DEFAULT_CONFIG
-from pcg.engine.proposals import extract_envelope_peaks
+from pcg.engine.models import STATES
 from pcg.engine.signal import condition_signal
 
 CACHE_DIR = Path("outputs/train_cache")
 IGNORE = -1
 PHYSIONET_PER_SET = 600  # set E has 1,926 recordings; the other training sets have fewer than this
-FRAME_LABELS = {"S1": 1, "S2": 2, "systole": 0, "diastole": 0}
+CACHE_FORMAT = 2  # raise it when the cached arrays change
 
 
 def circor_subject_group(name: str) -> str:
@@ -78,17 +76,16 @@ def spans_to_frame_labels(
         lo = max(0, int(round(a * frame_rate)))
         hi = min(n_frames, int(round(b * frame_rate)))
         if hi > lo:
-            y[lo:hi] = FRAME_LABELS.get(kind, IGNORE)
+            y[lo:hi] = STATES.index(kind) if kind in STATES else IGNORE
     return y
 
 
 @lru_cache(maxsize=1)
 def _preprocessing_version() -> str:
     """Hash of the settings and code that turn audio into cached arrays."""
-    settings = [asdict(DEFAULT_CONFIG.signal), asdict(DEFAULT_CONFIG.proposals)]
+    settings = [CACHE_FORMAT, asdict(DEFAULT_CONFIG.signal)]
     h = hashlib.sha1(json.dumps(settings, sort_keys=True).encode("utf-8"))
-    for module in (signal, proposals):
-        h.update(Path(module.__file__).read_bytes())
+    h.update(Path(signal.__file__).read_bytes())
     return h.hexdigest()
 
 
@@ -113,7 +110,6 @@ def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
     if source == "ephnogram":
         record = next(r for r in ephnogram.load_records(EPHNOGRAM_ROOT) if r.header == label_path)
         group = "ephnogram:" + record.subject
-        manual_origin, sound_centers = np.zeros(0, dtype=bool), np.zeros(0, dtype=np.float64)
         if not npz_path.is_file():
             ecg, pcg = ephnogram.read_record(label_path)
             sig = condition_signal(pcg, DEFAULT_CONFIG.signal)
@@ -126,39 +122,27 @@ def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
         derived = annotation.derived_states(ann.spans)
         gt_s1 = np.asarray([s.center for s in ann.spans if s.kind == annotation.S1], dtype=np.float64)
         gt_s2 = np.asarray([s.center for s in ann.spans if s.kind == annotation.S2], dtype=np.float64)
-        manual_origin = np.asarray([s.origin == annotation.ORIGIN_HAND for s in ann.spans if s.kind in annotation.SOUNDS], dtype=bool)
-        sound_centers = np.asarray([s.center for s in ann.spans if s.kind in annotation.SOUNDS], dtype=np.float64)
         windows = np.asarray(labeled_windows([(a, b, k) for a, b, k in derived if k != annotation.NOISY]), dtype=np.float64)
         group = source_group(wav_path.name)
     else:
         derived = load_physionet2016_mat(label_path) if source == "physionet" else load_circor_tsv(label_path)
         gt_s1 = np.asarray(s1_centers(derived), dtype=np.float64)
         gt_s2 = np.asarray(s2_centers(derived), dtype=np.float64)
-        manual_origin = np.zeros(0, dtype=bool)
-        sound_centers = np.zeros(0, dtype=np.float64)
         windows = np.asarray(labeled_windows(derived), dtype=np.float64)
         group = (physionet_subject_group if source == "physionet" else circor_subject_group)(wav_path.name)
 
     if not npz_path.is_file():
         if sig is None:
             sig = condition_signal(audio.load_signal(wav_path), DEFAULT_CONFIG.signal)
-        env = sig.envelope.astype(np.float32)
-        env_peaks = extract_envelope_peaks(sig.envelope, sig.sample_rate, sig.noise_floor, DEFAULT_CONFIG.proposals)
         y_frames = spans_to_frame_labels(derived, len(sig.spectrogram), sig.frame_rate)
         npz_path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             npz_path,
             spectrogram=sig.spectrogram.astype(np.float32),
-            envelope=env,
-            envelope_peaks=env_peaks.astype(np.int64),
-            sample_rate=np.int32(sig.sample_rate),
-            frame_rate=np.int32(sig.frame_rate),
             y_frames=y_frames.astype(np.int8),
             gt_s1=gt_s1,
             gt_s2=gt_s2,
             windows=windows.reshape(-1, 2) if len(windows) else np.zeros((0, 2), dtype=np.float64),
-            sound_centers=sound_centers,
-            manual_origin=manual_origin,
         )
 
     with np.load(npz_path) as d:
@@ -231,18 +215,6 @@ def prepare_training_cache(
     return train_meta, held_meta
 
 
-def load_oof_predictions(path: Path, records: Sequence[Dict[str, Any]]) -> Dict[str, np.ndarray]:
-    """FrameNet's out-of-fold predictions by record key. Every record must have one."""
-    if not path.is_file():
-        raise FileNotFoundError(f"Missing {path} - run training.train_frame_model first")
-    with np.load(path) as data:
-        oof = {str(k): data[f"p{i}"] for i, k in enumerate(data["keys"].tolist())}
-    missing = sum(r["key"] not in oof for r in records)
-    if missing:
-        raise ValueError(f"{path} lacks {missing} of {len(records)} recordings - rerun training.train_frame_model")
-    return oof
-
-
 def assign_balanced_group_folds(records: Sequence[Dict[str, Any]], n_folds: int = 4) -> Dict[str, int]:
     """Assign whole source/subject groups to balanced folds (largest group first)."""
     groups: Dict[str, int] = {}
@@ -255,43 +227,3 @@ def assign_balanced_group_folds(records: Sequence[Dict[str, Any]], n_folds: int 
         fold_of[g] = k
         loads[k] += groups[g]
     return fold_of
-
-
-def export_tree_model(
-    model,
-    feature_names: Sequence[str],
-    path: Path,
-) -> Dict[str, np.ndarray]:
-    """Export a fitted sklearn HistGradientBoosting model with explicit schema metadata."""
-    from pcg.engine.models.bundle import TREE_SCHEMA_VERSION, validate_tree_model
-
-    trees = [iteration[0].nodes for iteration in model._predictors]
-    width = max(len(t) for t in trees)
-    arrays: Dict[str, np.ndarray] = {}
-    for key, field_name in (
-        ("feature", "feature_idx"),
-        ("threshold", "num_threshold"),
-        ("left", "left"),
-        ("right", "right"),
-        ("value", "value"),
-        ("missing_left", "missing_go_to_left"),
-    ):
-        dtype = np.float64 if key in ("value", "threshold") else np.int32
-        table = np.zeros((len(trees), width), dtype=dtype)
-        for i, tree in enumerate(trees):
-            table[i, : len(tree)] = tree[field_name]
-            if key == "feature":
-                table[i, : len(tree)][tree["is_leaf"].astype(bool)] = -1
-        arrays[key] = table
-
-    payload: Dict[str, np.ndarray] = {
-        "schema_version": np.int32(TREE_SCHEMA_VERSION),
-        "feature_names": np.asarray(list(feature_names), dtype="U"),
-        "bias": np.asarray(model._baseline_prediction.item(), dtype=np.float64),
-        "depth": np.int32(model.max_depth),
-        **arrays,
-    }
-    validate_tree_model(payload)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(path, **payload)
-    return payload

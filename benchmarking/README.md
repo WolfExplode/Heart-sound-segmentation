@@ -2,7 +2,6 @@
 
 ```powershell
 python -m benchmarking.run_benchmark --jobs 10 --output outputs/after.json --baseline benchmarking/baseline.json
-python -m benchmarking.run_benchmark --detector heuristic                      # zero-ML baseline
 python -m benchmarking.run_benchmark --final-test                              # also the EPHNOGRAM test people
 ```
 
@@ -55,8 +54,8 @@ noisy stretches.
 - Read the per-set table. Set F is by far the hardest; its scores move by a point or two between training runs.
 - The labels began as the output of Springer's segmenter, which favours that method in comparisons.
 - Set A shares patients with the 792 recordings of Springer's `example_data.mat`, so never train on it.
-- The two rules in the detector for adults (a confident FrameNet S2 overrides the delay regressor, and doubled beats
-  are dropped) were designed while looking at these sets, so their scores are slightly optimistic.
+- The training mix was chosen after looking at these sets, so their scores are slightly optimistic. The decoder's
+  settings were not: they were tuned on cross-validated training recordings.
 
 ## Comparison with published methods
 
@@ -70,15 +69,15 @@ recordings over 10.2 s only. All but the engine were trained on these recordings
 | U-Net on this project's spectrogram plus envelopes | 97.2 |
 | Renna 2019 U-Net, rebuilt here | 96.8 |
 | The earlier dilated FrameNet | 96.1 |
-| This engine, never trained on these recordings | 95.6 |
+| This engine, never trained on these recordings | 95.5 |
 
 TFAN (2020): the start of all four states within 100 ms. The paper trained on 50 set A recordings.
 
 | PhysioNet set | TFAN, as published | This engine |
 |---|---:|---:|
 | A | 97.2 | 99.0 |
-| C | 94.2 | 94.6 |
-| F | 92.6 | 81.0 |
+| C | 94.2 | 94.7 |
+| F | 92.6 | 82.4 |
 
 - The engine trains on sets B, D and E, so they are left out.
 - Sounds were widened to the labels' usual length before scoring, because the engine marks them narrower.
@@ -89,8 +88,6 @@ TFAN (2020): the start of all four states within 100 ms. The paper trained on 50
 
 - Only S1 was checked by hand. **Manual S2 timings are inaccurate**, so S2 scores for manual cohorts
   are written to the JSON but not printed. Use CirCor for S2.
-- One held-out recording, 2.9 hours long, dominates the pooled manual scores. Only 9 of its 25,327 S1 labels were
-  set by hand, so a lower score there can mean the detector stopped repeating an older one's guesses in noise.
 - Annotations start as a copy of an algorithm's output, which can favour similar algorithms.
 - A folder containing a file named `do not benchmark...` is left out of the scores.
 

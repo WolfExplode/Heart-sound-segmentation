@@ -2,7 +2,7 @@
 EPHNOGRAM.
 
 Usage:
-    python -m benchmarking.run_benchmark [--detector learned|heuristic] [--jobs 10] [--output PATH] [--baseline PATH]
+    python -m benchmarking.run_benchmark [--jobs 10] [--output PATH] [--baseline PATH]
         [--final-test]
 """
 from __future__ import annotations
@@ -297,7 +297,7 @@ COHORT_TITLES = {
 
 
 def print_table(results: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
-    print(f"\n=== Benchmark Results (detector={results['detector']}) ===")
+    print("\n=== Benchmark Results ===")
     print(f"  {'':44s}{'files':>6s}{'pooled F1':>11s}{'file mean':>11s}{'worst':>8s}")
     for cohort, title in COHORT_TITLES.items():
         if cohort not in results:
@@ -359,7 +359,7 @@ def run_suite(
     baseline_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     cfg_dict = cfg.to_dict()
-    results: Dict[str, Any] = {"detector": cfg.detector}
+    results: Dict[str, Any] = {}
 
     every = manual_pairs(MANUAL_ROOT)
     held_out, unseen = held_out_annotations(every), unseen_source_annotations(every)
@@ -409,7 +409,6 @@ def run_suite(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Benchmark the remade PCG engine.")
-    ap.add_argument("--detector", choices=("learned", "heuristic"), default="learned")
     ap.add_argument("--jobs", "-j", type=int, default=min(12, max(1, (os.cpu_count() or 4) - 2)))
     ap.add_argument("--no-circor", action="store_true")
     ap.add_argument("--no-physionet", action="store_true")
@@ -420,9 +419,8 @@ def main() -> int:
     ap.add_argument("--baseline", type=Path, default=None)
     ap.add_argument("--output", type=Path, default=None)
     args = ap.parse_args()
-    cfg = EngineConfig(detector=args.detector)
     res = run_suite(
-        cfg,
+        EngineConfig(),
         jobs=args.jobs,
         include_circor=not args.no_circor,
         include_physionet=not args.no_physionet,

@@ -120,26 +120,11 @@ class ConditionedSignal:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Proposals & Detection records
+# Detection records
 # ─────────────────────────────────────────────────────────────────────────────
 
-@dataclass(frozen=True)
-class ProposalSet:
-    """Unified candidate Peaks extracted from the envelope and (optionally) FrameNet."""
-
-    candidates: np.ndarray             # sorted unique int64 sample indices (envelope U frame)
-    envelope_peaks: np.ndarray         # sorted int64 envelope-only peaks
-    frame_injected: np.ndarray         # sorted int64 frame-only peaks injected
-    trough_height: np.ndarray          # per-candidate height above adjacent sanitized troughs
-    frame_probs: Optional[np.ndarray]  # (T, 3) float32 [other, S1, S2] at frame_rate Hz
-
-    @property
-    def n_candidates(self) -> int:
-        return int(len(self.candidates))
-
-
 class PeakType(Enum):
-    """Classification verdict attached to each candidate Peak or Beat."""
+    """Classification verdict attached to each Peak or Beat."""
 
     S1_PAIRED = "S1 (Paired)"
     S2_PAIRED = "S2 (Paired)"
@@ -171,7 +156,7 @@ class PeakType(Enum):
 
 @dataclass(frozen=True)
 class BeatAttribution:
-    """Structured numeric score breakdown for one candidate Peak (zero English prose)."""
+    """Verdict and numeric scores of one Peak (zero English prose)."""
 
     sample: int
     peak_type: PeakType
@@ -179,8 +164,7 @@ class BeatAttribution:
     s2_prob: float
     noise_prob: float
     selected_s1: bool
-    source: str = "measured"  # "measured" | "frame_injected" | "noise_repaired"
-    lens_scores: Tuple[Tuple[str, float], ...] = ()
+    source: str = "measured"  # "measured" | "noise_repaired"
 
     @property
     def label(self) -> str:
@@ -189,15 +173,12 @@ class BeatAttribution:
 
 @dataclass(frozen=True)
 class DetectionResult:
-    """Outputs of a BeatDetector adapter before timeline construction."""
+    """Outputs of beat detection before timeline construction."""
 
-    detector_name: str
     s1_peaks: np.ndarray                     # sorted int64 S1 sample indices
     s1_s2_pairs: Tuple[Tuple[int, int], ...] # (s1_sample, s2_sample) pairs
-    attributions: Dict[int, BeatAttribution] # keyed by candidate/beat sample index
-    candidates: np.ndarray                   # all evaluated candidate indices
-    frame_probs: Optional[np.ndarray] = None
-    learned_phase: bool = True
+    attributions: Dict[int, BeatAttribution] # keyed by Peak sample index
+    state_probs: Optional[np.ndarray] = None # (T, 4) FrameNet probabilities of S1, systole, S2, diastole
 
 
 # ─────────────────────────────────────────────────────────────────────────────

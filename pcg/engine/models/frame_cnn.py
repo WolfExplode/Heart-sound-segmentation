@@ -1,31 +1,52 @@
-"""Pure-NumPy 1-D U-Net forward pass for 10 ms frame S1/S2 probabilities.
-
-Strictly neural network inference only: spectrogram extraction lives in
-``pcg.engine.signal``, candidate peak injection lives in ``pcg.engine.proposals``,
-and candidate-level feature pooling lives in ``pcg.engine.detectors.learned.features``.
+"""FrameNet: pure-NumPy 1-D U-Net giving the cardiac state probabilities of every 10 ms frame.
 
 The network averages pairs of 10 ms frames, halves the time resolution ``DEPTH`` times, then
-climbs back up, joining each level with the matching one on the way down. It scores the four
-states of the cardiac cycle; systole and diastole are summed into ``other`` for the engine.
+climbs back up, joining each level with the matching one on the way down.
 """
 from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Optional
+from functools import lru_cache
+from pathlib import Path
+from typing import Dict
 
 import numpy as np
 
-from .bundle import FRAME_DEPTH as DEPTH
-
-CLASSES = ("other", "S1", "S2")
+FRAME_MODEL_PATH = Path(__file__).resolve().parent / "frame_model.npz"
+FRAME_SCHEMA_VERSION = 2
 STATES = ("S1", "systole", "S2", "diastole")  # the network's outputs
+DEPTH = 4  # times the network halves the time resolution
 
 FRAMES_PER_STEP = 2  # 10 ms spectrogram frames averaged into one network step
 STRIDE = FRAMES_PER_STEP * 2**DEPTH  # frames per step of the deepest level
 _CHUNK_FRAMES = STRIDE * 1024
 _CONTEXT_FRAMES = STRIDE * 16  # more than can influence one output frame on either side
 _MAX_THREADS = 4
+
+_BLOCKS = [f"down{i}" for i in range(DEPTH + 1)] + [f"up{i}" for i in range(DEPTH)]
+_REQUIRED = frozenset(
+    {"schema_version", "frame_rate", "band_hz", "out_w", "out_b"}
+    | {f"{block}_{part}{i}" for block in _BLOCKS for part in "wb" for i in range(2)}
+)
+
+
+def validate_frame_weights(weights: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
+    """Verify exported FrameNet arrays and acoustic metadata."""
+    version = int(np.asarray(weights.get("schema_version", 0)).item())
+    if version != FRAME_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported frame model schema_version={version} (expected {FRAME_SCHEMA_VERSION})")
+    missing = _REQUIRED - weights.keys()
+    if missing:
+        raise ValueError(f"Frame model weights missing required keys: {sorted(missing)}")
+    return weights
+
+
+@lru_cache(maxsize=1)
+def load_frame_weights() -> Dict[str, np.ndarray]:
+    """The bundled production weights."""
+    with np.load(FRAME_MODEL_PATH, allow_pickle=False) as data:
+        return validate_frame_weights({name: data[name] for name in data.files})
 
 
 def _conv1d_same(x: np.ndarray, weight: np.ndarray, bias: np.ndarray) -> np.ndarray:
@@ -90,24 +111,19 @@ def state_logits(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.
     return out
 
 
-def class_probabilities(logits: np.ndarray) -> np.ndarray:
-    """``(T, 4)`` state scores to ``(T, 3)`` probabilities in ``CLASSES`` order."""
+def state_probabilities(logits: np.ndarray) -> np.ndarray:
+    """Softmax over ``STATES``."""
     p = np.exp(logits - logits.max(axis=1, keepdims=True))
-    p /= p.sum(axis=1, keepdims=True)
-    s1, systole, s2, diastole = p.T
-    return np.stack([systole + diastole, s1, s2], axis=1).astype(np.float32)
+    return (p / p.sum(axis=1, keepdims=True)).astype(np.float32)
 
 
-def predict_frames(
-    spectrogram: np.ndarray,
-    weights: Optional[Dict[str, np.ndarray]],
-) -> Optional[np.ndarray]:
-    """Run FrameNet inference on a normalized spectrogram ``(T, F)``."""
-    if weights is None or len(spectrogram) == 0:
-        return None
+def predict_states(spectrogram: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
+    """``(T, 4)`` probabilities in ``STATES`` order for a normalized spectrogram ``(T, F)``."""
+    if len(spectrogram) == 0:
+        return np.empty((0, len(STATES)), dtype=np.float32)
     if spectrogram.shape[1] != weights["down0_w0"].shape[1]:
         raise ValueError(
             f"Spectrogram has {spectrogram.shape[1]} frequency bins, "
             f"but frame model expects {weights['down0_w0'].shape[1]}"
         )
-    return class_probabilities(state_logits(spectrogram, weights))
+    return state_probabilities(state_logits(spectrogram, weights))

@@ -159,7 +159,6 @@ def _reconcile_attributions(
                     noise_prob=attr.noise_prob,
                     selected_s1=False,
                     source=attr.source,
-                    lens_scores=attr.lens_scores,
                 )
                 continue
         out[idx] = attr

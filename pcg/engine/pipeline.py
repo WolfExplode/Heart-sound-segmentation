@@ -2,11 +2,10 @@
 
 Stage flow (strict DAG, zero side-effect mutation of earlier stage outputs):
   1. condition_signal(AudioSignal, cfg.signal)          -> ConditionedSignal
-  2. predict_frames(signal.spectrogram, frame_weights)  -> Optional[frame_probs]
-  3. build_proposals(signal, frame_probs, cfg.proposals)-> ProposalSet
-  4. detector.detect(signal, proposals)                 -> DetectionResult
-  5. build_state_timeline(signal, detection, cfg.timeline) -> Optional[TimelineResult]
-  6. calculate_metrics(final_s1, ...) + check_bpm_plausibility + find_defects
+  2. predict_states(signal.spectrogram, weights)        -> state probabilities
+  3. detect_beats(signal, state_probs, cfg.decoder)     -> DetectionResult
+  4. build_state_timeline(signal, detection, cfg.timeline) -> Optional[TimelineResult]
+  5. calculate_metrics(final_s1, ...) + check_bpm_plausibility + find_defects
 """
 from __future__ import annotations
 
@@ -16,12 +15,11 @@ from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import numpy as np
 
+from .beats import detect_beats
 from .config import DEFAULT_CONFIG, EngineConfig
 from .defects import Defect, check_bpm_plausibility, find_defects
-from .detectors import BeatDetector, HeuristicDetector
 from .metrics import calculate_metrics
-from .models import ModelBundle, predict_frames
-from .proposals import build_proposals
+from .models import load_frame_weights, predict_states
 from .signal import condition_signal
 from .timeline import StateTimeline, TimelineResult, build_state_timeline
 from .types import (
@@ -30,12 +28,10 @@ from .types import (
     ConditionedSignal,
     DetectionResult,
     MetricsResult,
-    ProposalSet,
     QualityReport,
 )
 
 STAGE_CONDITIONED = "conditioned"
-STAGE_PROPOSALS = "proposals"
 STAGE_DETECTED = "detected"
 STAGE_TIMELINE = "timeline"
 
@@ -47,13 +43,12 @@ class EngineResult:
     """Immutable typed outputs of one complete PCG analysis run."""
 
     signal: ConditionedSignal
-    proposals: ProposalSet
     detection: DetectionResult
     timeline_result: Optional[TimelineResult]
     metrics: Optional[MetricsResult]
     quality: QualityReport
     defects: Tuple[Defect, ...]
-    detector_used: str
+    detector_used: str = "learned"  # recorded in saved Analyses
 
     @property
     def ok(self) -> bool:
@@ -96,59 +91,14 @@ class EngineResult:
         return self.metrics.recovery_end_time_sec if self.metrics is not None else None
 
 
-def _resolve_detector(
-    cfg: EngineConfig,
-    models: Optional[ModelBundle],
-    detector: Optional[BeatDetector],
-) -> BeatDetector:
-    if detector is not None:
-        return detector
-    if cfg.detector == "heuristic":
-        return HeuristicDetector(cfg.heuristic, cfg.timeline)
-    from .detectors.learned import LearnedDetector
-
-    bundle = models if models is not None else ModelBundle.default()
-    return LearnedDetector(config=cfg.decoder, timeline_config=cfg.timeline, models=bundle)
-
-
 class Pipeline:
     """Stage-by-stage composable PCG analysis pipeline."""
-
-    def __init__(
-        self,
-        *,
-        models: Optional[ModelBundle] = None,
-        detector: Optional[BeatDetector] = None,
-    ):
-        self.models = models
-        self.detector = detector
 
     def run_conditioning(self, audio: AudioSignal, cfg: EngineConfig = DEFAULT_CONFIG) -> ConditionedSignal:
         return condition_signal(audio, cfg.signal)
 
-    def run_proposals(
-        self,
-        signal: ConditionedSignal,
-        cfg: EngineConfig = DEFAULT_CONFIG,
-        *,
-        use_frame_model: Optional[bool] = None,
-    ) -> ProposalSet:
-        should_run_cnn = (cfg.detector != "heuristic") if use_frame_model is None else use_frame_model
-        frame_probs = None
-        if should_run_cnn:
-            bundle = self.models if self.models is not None else ModelBundle.default()
-            if bundle.frame_weights is not None:
-                frame_probs = predict_frames(signal.spectrogram, bundle.frame_weights)
-        return build_proposals(signal, frame_probs, cfg.proposals)
-
-    def run_detection(
-        self,
-        signal: ConditionedSignal,
-        proposals: ProposalSet,
-        cfg: EngineConfig = DEFAULT_CONFIG,
-    ) -> DetectionResult:
-        det = _resolve_detector(cfg, self.models, self.detector)
-        return det.detect(signal, proposals)
+    def run_detection(self, signal: ConditionedSignal, cfg: EngineConfig = DEFAULT_CONFIG) -> DetectionResult:
+        return detect_beats(signal, predict_states(signal.spectrogram, load_frame_weights()), cfg.decoder)
 
     def run_timeline(
         self,
@@ -186,15 +136,8 @@ class Pipeline:
         signal = self.run_conditioning(audio, cfg)
         _emit(STAGE_CONDITIONED, signal)
 
-        _ui("Extracting acoustic evidence & candidate peaks...")
-        use_cnn = self.detector is None and cfg.detector != "heuristic"
-        if self.detector is not None:
-            use_cnn = getattr(self.detector, "uses_frame_model", True)
-        proposals = self.run_proposals(signal, cfg, use_frame_model=use_cnn)
-        _emit(STAGE_PROPOSALS, proposals)
-
         _ui("Detecting S1 & S2 cardiac cycles...")
-        detection = self.run_detection(signal, proposals, cfg)
+        detection = self.run_detection(signal, cfg)
         _emit(STAGE_DETECTED, detection)
 
         _ui("Building canonical state timeline...")
@@ -226,13 +169,11 @@ class Pipeline:
 
         return EngineResult(
             signal=signal,
-            proposals=proposals,
             detection=detection,
             timeline_result=timeline_result,
             metrics=metrics,
             quality=quality,
             defects=defects,
-            detector_used=detection.detector_name,
         )
 
 
@@ -242,11 +183,9 @@ def run_analysis(
     *,
     progress_callback: Optional[Callable[[str], None]] = None,
     on_stage: Optional[StageCallback] = None,
-    models: Optional[ModelBundle] = None,
-    detector: Optional[BeatDetector] = None,
 ) -> EngineResult:
     """Analyze one in-memory PCG ``AudioSignal`` through the full pure engine pipeline."""
-    return Pipeline(models=models, detector=detector).run(
+    return Pipeline().run(
         audio,
         config,
         progress_callback=progress_callback,

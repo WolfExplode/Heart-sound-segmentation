@@ -83,7 +83,7 @@ def test_analysis_save_load_present_export_and_cli(tmp_path, capsys):
 
 def test_present_layer_formats_numeric_attributions():
     sig, _ = make_synthetic_pcg(14.0, bpm=74.0)
-    cfg = EngineConfig(detector="heuristic")
+    cfg = EngineConfig()
     res = run_analysis(sig, cfg)
     assert res.ok
     reasons = explain_timeline(res, cfg.timeline)
@@ -91,7 +91,7 @@ def test_present_layer_formats_numeric_attributions():
     for attr in res.attributions.values():
         lines = format_beat_reasoning(attr)
         assert any("Verdict:" in ln for ln in lines)
-    gaps = compute_gap_diagnostics(res, timeline_cfg=cfg.timeline, proposal_cfg=cfg.proposals)
+    gaps = compute_gap_diagnostics(res, timeline_cfg=cfg.timeline)
     traces = collect_traces(res, cfg, gap_diagnostics=gaps)
     assert any(t.name == "BPM" for t in traces)
 

@@ -47,17 +47,13 @@ def describe(value: Any, indent: str = "") -> List[str]:
 
 
 def format_beat_reasoning(attr: Optional[BeatAttribution]) -> List[str]:
-    """Format structured numeric ``BeatAttribution`` lens scores into readable tooltip lines."""
+    """Format structured numeric ``BeatAttribution`` scores into readable tooltip lines."""
     if attr is None:
         return []
     lines = [
         f"- Verdict: {attr.label} (source: {attr.source})",
         f"- Scores: S1 {attr.s1_prob:.1%}, S2 {attr.s2_prob:.1%}, noise {attr.noise_prob:.1%}",
     ]
-    if attr.lens_scores:
-        lines.append("- Scoring lenses:")
-        for name, val in attr.lens_scores:
-            lines.append(f"    - {name}: {val:+.3f}")
     return lines
 
 

@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from scipy.signal import find_peaks, peak_prominences
 
-from pcg.engine.config import ProposalConfig, TimelineConfig
+from pcg.engine.config import TimelineConfig
 from pcg.engine.math_utils import interp_linear, phase_durations
 from pcg.engine.physiology import cardiac_intervals
 from pcg.engine.pipeline import EngineResult
@@ -29,6 +29,7 @@ class GapOverlayConfig:
     prominence_quantile_sensitive: float = 0.50
     height_scale: float = 0.85
     min_prom_to_noise_floor: float = 6.0
+    min_peak_distance_sec: float = 0.10
 
 
 @dataclass(frozen=True)
@@ -131,7 +132,6 @@ def find_gap_windows(
     noise_floor: Optional[np.ndarray] = None,
     gap_cfg: GapOverlayConfig = GapOverlayConfig(),
     timeline_cfg: TimelineConfig = TimelineConfig(),
-    proposal_cfg: ProposalConfig = ProposalConfig(),
 ) -> Tuple[List[LargeGapWindow], List[QuietWindow]]:
     if n_samples <= 0 or sample_rate <= 0:
         return [], []
@@ -175,7 +175,7 @@ def find_gap_windows(
             env_arr, sample_rate, [(a0, a1)],
             prominence_quantile=gap_cfg.prominence_quantile_sensitive,
             height_scale=gap_cfg.height_scale,
-            min_peak_distance_sec=proposal_cfg.min_peak_distance_sec,
+            min_peak_distance_sec=gap_cfg.min_peak_distance_sec,
             noise_floor=nf_arr,
         )
         if len(pk_sens) == 0:
@@ -219,7 +219,6 @@ def compute_gap_diagnostics(
     *,
     gap_cfg: GapOverlayConfig = GapOverlayConfig(),
     timeline_cfg: TimelineConfig = TimelineConfig(),
-    proposal_cfg: ProposalConfig = ProposalConfig(),
 ) -> Optional[GapDiagnostics]:
     tl_res = result.timeline_result
     if tl_res is None or not gap_cfg.enabled:
@@ -238,7 +237,6 @@ def compute_gap_diagnostics(
         noise_floor=nf,
         gap_cfg=gap_cfg,
         timeline_cfg=timeline_cfg,
-        proposal_cfg=proposal_cfg,
     )
     decision_peaks = np.asarray(sorted({pk for w in windows for pk in w.sensitive_peaks_samples}), dtype=np.int64)
     rec: Dict[str, np.ndarray] = {}
@@ -249,7 +247,7 @@ def compute_gap_diagnostics(
         rec[mode] = (
             detect_sensitive_peaks_in_large_gap_windows(
                 env, sr, windows, prominence_quantile=q, height_scale=gap_cfg.height_scale,
-                min_peak_distance_sec=proposal_cfg.min_peak_distance_sec, noise_floor=nf,
+                min_peak_distance_sec=gap_cfg.min_peak_distance_sec, noise_floor=nf,
             )
             if windows
             else np.empty(0, dtype=np.int64)

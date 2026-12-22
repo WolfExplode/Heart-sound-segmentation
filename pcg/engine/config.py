@@ -59,70 +59,20 @@ class SignalConfig:
 
 
 @dataclass(frozen=True)
-class ProposalConfig:
-    """Candidate Peak extraction from envelopes and FrameNet S1 probabilities."""
-
-    min_peak_distance_sec: float = 0.10
-    peak_prominence_quantile: float = 0.50
-    peak_refine_window_ms: float = 150.0
-    peak_refine_max_shift_ms: float = 40.0
-    peak_refine_super_gaussian_n: float = 5.0
-    peak_merge_distance_sec: float = 0.05
-
-    # Frame-model S1 candidate injection
-    frame_candidate_threshold: float = 0.36
-    frame_candidate_snap_sec: float = 0.03
-    frame_candidate_merge_sec: float = 0.04
-
-
-@dataclass(frozen=True)
 class DecoderConfig:
-    """Learned S1 scoring lenses, cycle sequence DP, and S2 placement."""
+    """Choosing the heartbeats from FrameNet's state probabilities (``cycle_path.py``)."""
 
-    # Scoring lenses
-    use_frame_evidence: bool = True
-    frame_evidence_weight: float = 0.5
-    frame_evidence_clip: float = 1.0
+    candidate_min_prob: float = 0.10  # smoothed P(S1) that makes a frame a possible beat
+    min_rr_sec: float = 0.25
+    max_rr_sec: float = 2.0
+    max_lookback: int = 12  # possible beats one cycle may span
+    # Cost of a cycle that is longer or shorter than the last, per unit of log ratio, up to a limit
+    tempo_weight: float = 100.0
+    tempo_max_change: float = 0.5
 
-    use_recording_fingerprint: bool = True
-    recording_template_s1_min_prob: float = 0.80
-    recording_template_s2_min_prob: float = 0.70
-    recording_template_min_peaks: int = 5
-    recording_template_ridge: float = 2.0
-    recording_template_evidence_clip: float = 1.0
-    recording_fingerprint_weight: float = 0.35
-
-    use_directional_rhythm: bool = True
-    directional_rhythm_weight: float = 1.0
-
-    # Cycle sequence DP decoder
-    min_rr_sec: float = 0.18
-    restart_gap_sec: float = 1.60
-    rr_change_tolerance: float = 0.07
-    rr_change_slope: float = 4.0
-    rr_change_max_cost: float = 2.5
-    candidate_reward_bias: float = 1.0
-    max_lookback: int = 12
-    short_cycle_threshold_sec: float = 0.30
-    short_cycle_slope: float = 30.0
-    center_snap_max_sec: float = 0.09
-    # Doubled heart rate: alternate beats differ this much in S1-over-S2 log odds (below 4.8 in correctly
-    # labelled training recordings), and alternate intervals by this share of their sum.
-    doubling_window_beats: int = 10
-    doubling_min_gap: float = 5.0
-    doubling_min_interval_change: float = 0.05
-
-    # S2 placement inside decoded S1 -> S1 cycles
-    s2_search_min_sec: float = 0.065
-    s2_search_max_sec: float = 0.45
-    s2_frame_trust_prob: float = 0.5  # FrameNet P(S2) that overrides the regressor's delay
-    # An S2 failing any of these within 50 ms of its predicted time is inaudible: a Lone S1 cycle.
-    s2_audible_min_prob: float = 0.10
+    # An S2 failing either of these within 50 ms of its time is inaudible: a Lone S1 cycle.
     s2_audible_floor_ratio: float = 1.5
     s2_audible_s1_ratio: float = 0.02  # the noise floor can be zero in clean recordings
-    s2_frame_prob_min: float = 0.45
-    s2_snap_tolerance_sec: float = 0.045
-    s2_min_before_next_s1_sec: float = 0.08
 
 
 @dataclass(frozen=True)
@@ -196,26 +146,12 @@ class QualityConfig:
     bpm_min_beats_for_fraction_checks: int = 8
 
 
-@dataclass(frozen=True)
-class HeuristicConfig:
-    """Configuration for the standalone zero-ML HeuristicDetector fallback."""
-
-    min_bpm: float = 40.0
-    max_bpm: float = 240.0
-    default_bpm: float = 80.0
-    skip_penalty: float = 0.35
-    bpm_ceiling_for_timing_phase: float = 135.0
-    min_s1_rel_prominence: float = 0.25
-
-
 _SECTION_SPECS: Tuple[Tuple[str, type], ...] = (
     ("signal", SignalConfig),
-    ("proposals", ProposalConfig),
     ("decoder", DecoderConfig),
     ("timeline", TimelineConfig),
     ("metrics", MetricsConfig),
     ("quality", QualityConfig),
-    ("heuristic", HeuristicConfig),
 )
 
 _KEY_TO_SECTION: Dict[str, Tuple[str, str]] = {}
@@ -233,18 +169,15 @@ _warned_unknown: set[str] = set()
 class EngineConfig:
     """Complete typed configuration composed of stage-scoped frozen views."""
 
-    detector: str = "learned"  # "learned" | "heuristic"
     signal: SignalConfig = SignalConfig()
-    proposals: ProposalConfig = ProposalConfig()
     decoder: DecoderConfig = DecoderConfig()
     timeline: TimelineConfig = TimelineConfig()
     metrics: MetricsConfig = MetricsConfig()
     quality: QualityConfig = QualityConfig()
-    heuristic: HeuristicConfig = HeuristicConfig()
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a flat dotted dictionary for Analysis manifests and diffing."""
-        out: Dict[str, Any] = {"detector": self.detector}
+        out: Dict[str, Any] = {}
         for sec_name, _ in _SECTION_SPECS:
             sec_vals = asdict(getattr(self, sec_name))
             for k, v in sec_vals.items():
@@ -256,13 +189,10 @@ class EngineConfig:
         """Build a typed EngineConfig from a nested or flat dotted/bare override dict."""
         if not data:
             return cls()
-        detector = str(data.get("detector", cls.detector))
         per_section: Dict[str, Dict[str, Any]] = {name: {} for name, _ in _SECTION_SPECS}
         unknown: list[str] = []
 
         for key, value in data.items():
-            if key == "detector":
-                continue
             if key in per_section and isinstance(value, Mapping):
                 per_section[key].update(value)
                 continue
@@ -274,11 +204,11 @@ class EngineConfig:
                 unknown.append(key)
 
         new_unknown = sorted(set(unknown) - _warned_unknown)
-        for key in new_unknown:
-            logging.warning("Unknown EngineConfig key %r (ignored)", key)
+        if new_unknown:  # normal for Analyses saved by an older engine
+            logging.warning("Ignored unknown EngineConfig keys: %s", ", ".join(new_unknown))
         _warned_unknown.update(new_unknown)
 
-        kwargs: Dict[str, Any] = {"detector": detector}
+        kwargs: Dict[str, Any] = {}
         for sec_name, sec_cls in _SECTION_SPECS:
             valid_fields = {f.name for f in fields(sec_cls)}
             filtered = {k: v for k, v in per_section[sec_name].items() if k in valid_fields}

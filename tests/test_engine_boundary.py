@@ -64,8 +64,7 @@ def test_engine_stays_pure_in_memory_computation():
     files = _py_files(ENGINE_DIR)
     rels = {p.relative_to(ENGINE_DIR).as_posix() for p in files}
     assert any(r.startswith("models/") for r in rels)
-    assert any(r.startswith("detectors/learned/") for r in rels)
-    assert any(r.startswith("detectors/heuristic/") for r in rels)
+    assert "beats.py" in rels
     assert any(r.startswith("timeline/") for r in rels)
 
     project_roots = {"pcg", "benchmarking", "training", "tests"}

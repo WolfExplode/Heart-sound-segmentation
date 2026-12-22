@@ -4,8 +4,8 @@ Uses canonical ``.annotation.json`` Manual recordings (75% train split) + CirCor
 split (1,000 recordings, patient-disjoint from the CirCor unseen test recordings) + the EPHNOGRAM
 development people (labels from their ECG) + PhysioNet 2016 sets B, D and E.
 Produces:
-  - ``pcg/engine/models/frame_model.npz`` (final model trained on all training folds)
-  - ``outputs/train_cache/frame_oof.npz`` (4-fold source/subject-grouped OOF predictions)
+  - ``pcg/engine/models/frame_model.npz`` (the model, trained on all of them)
+  - ``outputs/train_cache/frame_report.json`` (cross-validated scores: use these to choose between recipes)
 """
 from __future__ import annotations
 
@@ -13,17 +13,16 @@ import argparse
 import json
 from pathlib import Path
 import time
-from typing import Dict, List, Sequence
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 import torch
 from torch import nn
 
 from pcg.engine.config import DEFAULT_CONFIG
-from pcg.engine.models import CLASSES, FRAME_MODEL_PATH, class_probabilities, predict_frames
-from pcg.engine.models.bundle import FRAME_DEPTH, FRAME_SCHEMA_VERSION, validate_frame_weights
-from pcg.engine.models.frame_cnn import FRAMES_PER_STEP, STATES, STRIDE
-from pcg.engine.proposals import frame_s1_peak_frames
+from pcg.engine.cycle_path import decode_cycles
+from pcg.engine.models import FRAME_MODEL_PATH, STATES, predict_states, state_probabilities, validate_frame_weights
+from pcg.engine.models.frame_cnn import DEPTH, FRAME_SCHEMA_VERSION, FRAMES_PER_STEP, STRIDE
 from training.datasets import (
     CACHE_DIR,
     IGNORE,
@@ -35,31 +34,6 @@ WIDTH = 32
 CROP = 1024  # 10 ms frames per training crop
 # Share of the training crops drawn from each source.
 SOURCE_SHARES = {"manual": 0.25, "circor": 0.20, "ephnogram": 0.25, "physionet": 0.30}
-STATE_WEIGHTS = (2.0, 1.0, 2.0, 1.0)  # STATES order
-
-
-def cycle_state_labels(y: np.ndarray) -> np.ndarray:
-    """``STATES`` labels from ``CLASSES`` labels: the gaps after S1 are systole, those after S2 diastole.
-
-    A gap whose two neighbours disagree (a sound is missing), or that has none, is ignored.
-    """
-    out = np.full(len(y), IGNORE, dtype=np.int64)
-    edges = np.concatenate([[0], np.flatnonzero(np.diff(y)) + 1, [len(y)]])
-    kinds = [int(y[a]) if b > a else IGNORE for a, b in zip(edges, edges[1:])]
-    sounds = {CLASSES.index("S1"): STATES.index("S1"), CLASSES.index("S2"): STATES.index("S2")}
-    systole, diastole = STATES.index("systole"), STATES.index("diastole")
-    for i, (a, b, kind) in enumerate(zip(edges, edges[1:], kinds)):
-        if kind in sounds:
-            out[a:b] = sounds[kind]
-        elif kind == CLASSES.index("other"):
-            before = sounds.get(kinds[i - 1]) if i else None
-            after = sounds.get(kinds[i + 1]) if i + 1 < len(kinds) else None
-            guesses = {systole if before == sounds[1] else diastole} if before is not None else set()
-            if after is not None:
-                guesses.add(diastole if after == sounds[1] else systole)
-            if len(guesses) == 1:
-                out[a:b] = guesses.pop()
-    return out
 
 
 def _block(n_in: int, n_out: int, dropout: float = 0.3) -> nn.Sequential:
@@ -74,9 +48,9 @@ class FrameNet(nn.Module):
 
     def __init__(self, n_in: int, width: int = WIDTH):
         super().__init__()
-        ch = [width * 2**i for i in range(FRAME_DEPTH + 1)]
+        ch = [width * 2**i for i in range(DEPTH + 1)]
         self.down = nn.ModuleList(_block(a, b) for a, b in zip([n_in] + ch, ch))
-        self.up = nn.ModuleList(_block(ch[i] + ch[i + 1], ch[i]) for i in range(FRAME_DEPTH))
+        self.up = nn.ModuleList(_block(ch[i] + ch[i + 1], ch[i]) for i in range(DEPTH))
         self.out = nn.Conv1d(width, len(STATES), 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:  # (B, F, T), T a multiple of STRIDE
@@ -85,7 +59,7 @@ class FrameNet(nn.Module):
         for level, block in enumerate(self.down):
             x = block(nn.functional.max_pool1d(x, 2) if level else x)
             skips.append(x)
-        for level in reversed(range(FRAME_DEPTH)):
+        for level in reversed(range(DEPTH)):
             x = self.up[level](torch.cat([x.repeat_interleave(2, dim=2), skips[level]], dim=1))
         return nn.functional.interpolate(self.out(x), scale_factor=FRAMES_PER_STEP, mode="linear", align_corners=False)
 
@@ -151,8 +125,9 @@ def _load_arrays(meta: Sequence[Dict]) -> List[Dict]:
     for m in meta:
         with np.load(m["npz"]) as d:
             x = d["spectrogram"].astype(np.float32)
-            y = cycle_state_labels(d["y_frames"].astype(np.int64))
+            y = d["y_frames"].astype(np.int64)
             gt_s1 = d["gt_s1"].astype(np.float64)
+            gt_s2 = d["gt_s2"].astype(np.float64)
             windows = d["windows"].astype(np.float64)
         loaded.append({
             **m,
@@ -160,6 +135,7 @@ def _load_arrays(meta: Sequence[Dict]) -> List[Dict]:
             "y": y,
             "labelled_at": np.flatnonzero(y != IGNORE),
             "gt_s1": gt_s1,
+            "gt_s2": gt_s2,
             "windows": windows,
         })
     return loaded
@@ -181,7 +157,6 @@ def train_one(
     net = FrameNet(n_in, width=width).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps, pct_start=0.1)
-    class_weight = torch.tensor(STATE_WEIGHTS, device=device)
     sampler = _CropSampler(records, seed, shares)
 
     use_cuda = torch.device(device).type == "cuda"
@@ -209,7 +184,7 @@ def train_one(
             events[slot].record()
         with torch.autocast("cuda", torch.bfloat16, enabled=use_cuda):
             logits = net(xg)
-        loss = nn.functional.cross_entropy(logits.float(), yg, weight=class_weight, ignore_index=IGNORE)
+        loss = nn.functional.cross_entropy(logits.float(), yg, ignore_index=IGNORE)
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -222,30 +197,28 @@ def predict_torch(net: FrameNet, x: np.ndarray, device: str) -> np.ndarray:
     with torch.no_grad():
         padded = np.pad(x, ((0, -len(x) % STRIDE), (0, 0)))
         logits = net(torch.from_numpy(padded.T[None]).to(device))[0].T[: len(x)]
-        return class_probabilities(logits.cpu().numpy())
+        return state_probabilities(logits.cpu().numpy())
 
 
-def _quick_s1_f1(records: Sequence[Dict], probs_list: Sequence[np.ndarray], tol: float = 0.06) -> float:
+def _beat_f1(records: Sequence[Dict], probs: Sequence[np.ndarray], tol: float = 0.1) -> Tuple[float, float]:
+    """Pooled S1 and S2 F1 in percent, decoded as the engine does."""
     from benchmarking.scoring import derive_metrics, filter_to_windows, score_file
 
-    tot = {"tp": 0, "fn": 0, "fp": 0, "flip": 0}
-    fr = float(DEFAULT_CONFIG.signal.frame_rate)
-    for rec, p in zip(records, probs_list):
-        peaks = frame_s1_peak_frames(p, 0.5) / fr
-        kept = []
-        for t in peaks:
-            if not kept or t - kept[-1] >= 0.15:
-                kept.append(float(t))
-        wins = [tuple(w) for w in rec["windows"].tolist()]
-        pred = filter_to_windows(kept, wins)
-        c = score_file(rec["gt_s1"].tolist(), pred, [], (tol,))[tol]
-        for k in tot:
-            tot[k] += c[k]
-    return derive_metrics(tot)["f1"] * 100.0
+    totals = [{"tp": 0, "fn": 0, "fp": 0, "flip": 0} for _ in range(2)]
+    frame_rate = DEFAULT_CONFIG.signal.frame_rate
+    for rec, p in zip(records, probs):
+        decoded = decode_cycles(np.log(np.maximum(p, 1e-12)), frame_rate, DEFAULT_CONFIG.decoder)
+        windows = [tuple(w) for w in rec["windows"].tolist()]
+        for total, truth, frames in zip(totals, (rec["gt_s1"], rec["gt_s2"]), decoded):
+            found = filter_to_windows((frames[np.isfinite(frames)] / frame_rate).tolist(), windows)
+            for k, v in score_file(truth.tolist(), found, [], (tol,))[tol].items():
+                total[k] += v
+    s1, s2 = (round(100.0 * derive_metrics(t)["f1"], 3) for t in totals)
+    return s1, s2
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Train FrameNet on GPU with OOF predictions.")
+    ap = argparse.ArgumentParser(description="Cross-validate FrameNet, then train it on every training recording.")
     ap.add_argument("--folds", type=int, default=4)
     ap.add_argument("--steps", type=int, default=4000)
     ap.add_argument("--width", type=int, default=WIDTH)
@@ -275,7 +248,6 @@ def main() -> int:
     for source in SOURCE_SHARES:
         fold_of.update(assign_balanced_group_folds([r for r in train_recs if r["source"] == source], args.folds))
 
-    oof: Dict[str, np.ndarray] = {}
     fold_reports = []
     for k in range(args.folds):
         tf = time.perf_counter()
@@ -283,16 +255,14 @@ def main() -> int:
         va = [r for r in train_recs if fold_of[r["group"]] == k]
         net = train_one(tr, args.steps, args.seed + k, device, width=args.width)
         va_probs = [predict_torch(net, r["x"], device) for r in va]
-        for r, p in zip(va, va_probs):
-            oof[r["key"]] = p
         scores = {}
         for source in SOURCE_SHARES:
             rows = [(r, p) for r, p in zip(va, va_probs) if r["source"] == source]
             if rows:
-                scores[source] = round(_quick_s1_f1([r for r, _ in rows], [p for _, p in rows]), 3)
+                scores[source] = _beat_f1([r for r, _ in rows], [p for _, p in rows])
         sec = round(time.perf_counter() - tf, 1)
-        fold_reports.append({"fold": k, "s1_f1_60ms": scores, "sec": sec})
-        print(f"  fold {k}: S1 F1@60ms " + "  ".join(f"{n}={v:.2f}%" for n, v in scores.items()) + f"  ({sec}s)", flush=True)
+        fold_reports.append({"fold": k, "s1_s2_f1_100ms": scores, "sec": sec})
+        print(f"  fold {k}: S1/S2 F1 " + "  ".join(f"{n}={a:.2f}/{b:.2f}" for n, (a, b) in scores.items()) + f"  ({sec}s)", flush=True)
 
     # Train final model on all training recordings
     tf = time.perf_counter()
@@ -303,21 +273,16 @@ def main() -> int:
     sample_x = held_recs[0]["x"][:500]
     np.testing.assert_allclose(
         predict_torch(final_net.cpu(), sample_x, "cpu"),
-        predict_frames(sample_x, weights),
+        predict_states(sample_x, weights),
         atol=1e-5,
     )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(args.output, **weights)
 
-    held_probs = [predict_frames(r["x"], weights) for r in held_recs]
-    held_f1 = _quick_s1_f1(held_recs, held_probs)
-    print(f"  final ({time.perf_counter() - tf:.1f}s): held-out manual S1 F1@60ms={held_f1:.2f}% -> {args.output}", flush=True)
-
-    # Save OOF archive keyed by record key
-    keys = sorted(oof)
-    oof_path = args.work / "frame_oof.npz"
-    np.savez_compressed(oof_path, keys=np.asarray(keys, dtype="U"), **{f"p{i}": oof[k] for i, k in enumerate(keys)})
+    held_probs = [predict_states(r["x"], weights) for r in held_recs]
+    held_s1, held_s2 = _beat_f1(held_recs, held_probs)
+    print(f"  final ({time.perf_counter() - tf:.1f}s): held-out manual S1/S2 F1 {held_s1:.2f}/{held_s2:.2f} -> {args.output}", flush=True)
 
     report = {
         "device": device,
@@ -325,11 +290,10 @@ def main() -> int:
         "width": args.width,
         "source_shares": SOURCE_SHARES,
         "folds": fold_reports,
-        "held_out_manual_f1_60ms": round(held_f1, 3),
+        "held_out_manual_s1_s2_f1_100ms": (held_s1, held_s2),
         "total_sec": round(time.perf_counter() - t0, 1),
     }
     (args.work / "frame_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(f"Saved OOF -> {oof_path}", flush=True)
     return 0
 
 

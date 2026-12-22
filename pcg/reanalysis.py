@@ -35,7 +35,7 @@ class RangeResult:
             raise ValueError("invalid range result times")
         if not 0 <= result.context_start <= result.start < result.end <= result.context_end:
             raise ValueError("invalid range result bounds")
-        if result.algorithm not in ("learned", "heuristic") or not spans:
+        if result.algorithm != "learned" or not spans:
             raise ValueError("range result has no sound labels or an unknown algorithm")
         if any(s.kind not in an.SOUNDS or s.start < result.start or s.end > result.end for s in spans):
             raise ValueError("range result contains labels outside the selection")

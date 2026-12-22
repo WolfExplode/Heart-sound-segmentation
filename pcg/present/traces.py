@@ -9,7 +9,6 @@ import numpy as np
 from pcg.engine.config import DEFAULT_CONFIG, EngineConfig, TimelineConfig
 from pcg.engine.physiology import cardiac_intervals
 from pcg.engine.pipeline import EngineResult
-from pcg.engine.proposals import peak_trough_heights
 from pcg.engine.types import BeatAttribution, PeakType, StateSpan
 
 from .gaps import GapDiagnostics
@@ -198,6 +197,34 @@ def _segment_means(times: np.ndarray, values: np.ndarray, segment_sec: float) ->
     return (uniq + 0.5) * segment_sec, np.bincount(inv, weights=values) / np.bincount(inv)
 
 
+def _peak_trough_heights(
+    peaks: np.ndarray,
+    envelope: np.ndarray,
+    troughs: np.ndarray,
+) -> np.ndarray:
+    """Vectorized peak height above the higher of its two adjacent sanitized troughs."""
+    idx = np.asarray(peaks, dtype=np.intp)
+    if idx.size == 0:
+        return np.empty(0, dtype=np.float64)
+    amp = np.asarray(envelope[idx], dtype=np.float64)
+    t = np.asarray(troughs, dtype=np.intp)
+    if t.size == 0:
+        return np.maximum(0.0, amp)
+
+    ins = np.searchsorted(t, idx)
+    has_l, has_r = ins > 0, ins < t.size
+    col = np.zeros(idx.size, dtype=np.float64)
+    l_amp = np.zeros(idx.size, dtype=np.float64)
+    r_amp = np.zeros(idx.size, dtype=np.float64)
+    l_amp[has_l] = envelope[t[ins[has_l] - 1]]
+    r_amp[has_r] = envelope[t[ins[has_r]]]
+    both = has_l & has_r
+    col[both] = np.maximum(l_amp[both], r_amp[both])
+    col[has_l & ~has_r] = l_amp[has_l & ~has_r]
+    col[~has_l & has_r] = r_amp[~has_l & has_r]
+    return np.maximum(0.0, amp - col)
+
+
 def _contractility_traces(
     attributions: Dict[int, BeatAttribution],
     envelope: np.ndarray,
@@ -215,7 +242,7 @@ def _contractility_traces(
     times = {}
     for k, indices in groups.items():
         arr = np.asarray(sorted(i for i in indices if 0 <= i < len(envelope)), dtype=np.int64)
-        heights[k] = peak_trough_heights(arr, envelope, troughs)
+        heights[k] = _peak_trough_heights(arr, envelope, troughs)
         times[k] = arr.astype(np.float64) / float(sr)
 
     out: List[Trace] = []
@@ -292,14 +319,14 @@ def collect_traces(
         line("S1 score", "Detection", LANE_SCORES, t, [100.0 * e.s1_prob for _, e in scored], unit="%", role=ROLE_S1)
         line("S2 score", "Detection", LANE_SCORES, t, [100.0 * e.s2_prob for _, e in scored], unit="%", role=ROLE_S2)
         line("Noise score", "Detection", LANE_SCORES, t, [100.0 * e.noise_prob for _, e in scored], unit="%", role=ROLE_NOISE)
-    if det.frame_probs is not None and len(det.frame_probs):
+    if det.state_probs is not None and len(det.state_probs):
         for col, name, role in (
-            (1, "Frame model S1 probability", ROLE_S1),
+            (0, "Frame model S1 probability", ROLE_S1),
             (2, "Frame model S2 probability", ROLE_S2),
         ):
             add(Trace(
                 name=name, group="Detection", lane=LANE_SCORES, kind=KIND_LINE,
-                x=[], y=det.frame_probs[:, col], t0=0.0, dt=1.0 / float(sig.frame_rate),
+                x=[], y=det.state_probs[:, col], t0=0.0, dt=1.0 / float(sig.frame_rate),
                 role=role, estimate=True,
             ))
     if det.s1_s2_pairs:

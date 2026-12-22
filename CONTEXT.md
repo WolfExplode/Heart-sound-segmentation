@@ -10,15 +10,11 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 1. **Conditioning (`pcg.engine.signal`)**: `AudioSignal -> ConditionedSignal` (hum notch,
    bandpass, Hilbert envelopes, HF noise envelope & segments, dynamic noise floor, and
    100 Hz log-power spectrogram computed once and frozen).
-2. **Acoustic Evidence & Proposals (`pcg.engine.models`, `pcg.engine.proposals`)**:
-   1-D U-Net FrameNet probabilities `(T, 3)` plus unified candidate Peak extraction
-   (envelope peaks with super-Gaussian center-of-mass refinement + frame-model S1 proposals).
-3. **Beat Detection (`pcg.engine.detectors`)**: one `BeatDetector` seam with two
-   sibling adapters:
-   - `LearnedDetector`: named-feature S1 scoring lenses, cycle sequence DP, removal of S2s decoded as extra S1s,
-     and cycle-conditioned learned S2 placement.
-   - `HeuristicDetector`: standalone envelope-only fallback / baseline (never required by
-     the learned path).
+2. **State probabilities (`pcg.engine.models`)**: FrameNet, a 1-D U-Net, gives every 10 ms frame a
+   probability of S1, systole, S2 and diastole, `(T, 4)`.
+3. **Beat Detection (`pcg.engine.beats`, `pcg.engine.cycle_path`)**: finds the chain of S1 -> systole ->
+   S2 -> diastole cycles that best fits those probabilities while the tempo changes gradually, then drops
+   each S2 the envelope shows is inaudible.
 4. **State Timeline (`pcg.engine.timeline`)**: canonical non-overlapping `StateSpan`
    partition (`S1`, `systole`, `S2`, `diastole`), transient envelope edge alignment,
    and optional HF-noise repair with explicit beat provenance (`measured` vs `noise_repaired`).
@@ -51,13 +47,6 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 - **Pair**: An S1 and the audible S2 of the same cycle.
 - **Lone S1**: An S1 whose S2 is inaudible. A valid outcome, not a degraded one. Its S2 State is placed
   from expected timing with source `nominal_s2`; in an Annotation it is an S1 followed by an S1.
-
-### Evidence
-
-- **Scoring lens**: An independent evidence function contributing a named numeric score to each
-  candidate Peak (primary S1 ensemble, frame log odds, spectral fingerprint, directional rhythm).
-- **Spectral fingerprint**: The S1 vs S2 spectral contrast of one recording, learned unsupervised
-  from its own high-confidence detections. Not the audio fingerprint that identifies a Recording.
 
 ### Results and ground truth
 

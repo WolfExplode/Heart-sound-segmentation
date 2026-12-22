@@ -41,7 +41,7 @@ ProgressFn = Callable[[str], None]
 
 @dataclass
 class Peaks:
-    """Every evaluated candidate Peak/Beat together with its final covering state."""
+    """Every Peak and Beat together with its final covering state."""
 
     time: np.ndarray
     amp: np.ndarray
@@ -200,11 +200,7 @@ def _peaks_from_engine(result: EngineResult, segs: List[Dict[str, Any]], offset:
     sr = float(result.sample_rate)
     env = result.signal.envelope
     attrs = result.attributions
-    idx_set = (
-        {int(i) for i in attrs}
-        | {int(i) for i in result.proposals.candidates.tolist()}
-        | {int(i) for i in result.s1_peaks.tolist()}
-    )
+    idx_set = {int(i) for i in attrs} | {int(i) for i in result.s1_peaks.tolist()}
     idx = np.array(sorted(i for i in idx_set if 0 <= i < len(env)), dtype=np.int64)
     final_s1_set = {int(i) for i in result.s1_peaks.tolist()}
     labels: List[str] = []
@@ -283,7 +279,7 @@ def build(
         raw_spans = res.timeline.real_spans() if res.timeline is not None else []
         span_reasons = explain_timeline(res, cfg.timeline)
         segs = state_segments_from_timeline(raw_spans, res.sample_rate, span_reasons)
-        gap_diag = compute_gap_diagnostics(res, timeline_cfg=cfg.timeline, proposal_cfg=cfg.proposals)
+        gap_diag = compute_gap_diagnostics(res, timeline_cfg=cfg.timeline)
         traces = collect_traces(res, cfg, gap_diagnostics=gap_diag)
 
         states = States(
