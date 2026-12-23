@@ -4,7 +4,8 @@ from __future__ import annotations
 import numpy as np
 
 from benchmarking import split
-from benchmarking.run_benchmark import _cohort, _failed_counts
+from benchmarking.ephnogram import EcgReference
+from benchmarking.run_benchmark import _cohort, _eval_against_ecg, _failed_counts
 from benchmarking.scoring import (
     beats_by_rate,
     bpm_errors,
@@ -15,6 +16,7 @@ from benchmarking.scoring import (
     swapped_windows,
 )
 from pcg import annotation as an
+from pcg.engine import AudioSignal
 
 
 def _score_brute_force(ref, pred, opposite, tol):
@@ -52,6 +54,14 @@ def test_failed_analysis_counts_every_beat_as_missed():
     assert out["failed"] == 1 and out["files"] == 2
     assert out["s1"]["0.1"]["fn"] == 3
     assert out["s1"]["0.1"]["mean_file_f1"] == 50.0 and out["s1"]["0.1"]["worst_file_f1"] == 0.0
+
+
+def test_a_sound_after_the_recording_stops_is_not_missed():
+    r = np.arange(0.5, 20.0, 0.8)  # the last R wave is at 19.7 s
+    silence = AudioSignal(np.zeros(int(19.75 * 2000), dtype=np.float32), 2000)
+    row = _eval_against_ecg({}, EcgReference(r, [(float(r[0]), float(r[-1]))]), silence, 0.07)
+    counts = row["s1"]["0.1"]
+    assert counts["tp"] + counts["fn"] == len(r) - 1
 
 
 def test_bpm_error_measures_rate_not_labels():

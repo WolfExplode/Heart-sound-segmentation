@@ -103,10 +103,12 @@ F1 in percent, matching each beat within 100 ms (`python -m benchmarking.run_ben
 | PhysioNet 2016, unseen hospitals (mostly adults) | 527 | 96.43 | 96.63 | 93.19 |
 | PASCAL A+B | 105 | 82.47 | 85.46 | no labels scored |
 | EPHNOGRAM final test, rest and exercise | 32 | 99.64 | 99.44 | no labels scored |
+| SensSmartTech final test, before and after exercise | 178 | 99.96 | 99.97 | no labels scored |
 
 Heart rate is easier than labelling, because swapping S1 and S2 keeps the rhythm. Over 10-second windows
 the BPM is within 5 of the reference in 97.9% of CirCor windows, 96.7% of PhysioNet 2016
-windows, 96.7% of PASCAL windows and 99.8% of EPHNOGRAM final test windows.
+windows, 96.7% of PASCAL windows and 99.8% of EPHNOGRAM
+and all SensSmartTech final test windows.
 
 The warning, given when the BPM is implausible or the detector is unsure of its labels, still misses bad results. Of the recordings whose S1 score was below 80%, it caught
 24 of 36 in CirCor, 24 of 32 in PhysioNet 2016 and 1 of 18 in PASCAL. It also warned about 14% of the good CirCor

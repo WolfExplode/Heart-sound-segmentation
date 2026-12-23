@@ -27,6 +27,13 @@ def test_finds_r_waves_not_tall_t_waves():
         assert nearest.max() < 0.03
 
 
+def test_false_beat_at_either_end_is_left_out():
+    beats = np.arange(1.0, 59.0, 0.6)
+    ref = eph.ecg_reference(_ecg(np.r_[0.65, beats, beats[-1] + 0.35], 60.0))
+    assert ref.r_peaks[0] > 0.9 and ref.r_peaks[-1] < beats[-1] + 0.1
+    assert len(ref.r_peaks) >= len(beats) - 2
+
+
 def test_noisy_stretch_is_left_out():
     beats = np.arange(1.0, 89.0, 0.6)
     x = _ecg(beats, 90.0)

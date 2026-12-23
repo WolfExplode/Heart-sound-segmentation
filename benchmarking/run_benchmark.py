@@ -1,5 +1,5 @@
 """Unified benchmark suite for the remade engine: Manual (all + held-out), CirCor unseen, PhysioNet 2016, PASCAL A+B,
-EPHNOGRAM.
+EPHNOGRAM, SensSmartTech.
 
 Usage:
     python -m benchmarking.run_benchmark [--jobs 10] [--output PATH] [--baseline PATH]
@@ -19,8 +19,15 @@ from typing import Any, Dict, List, Optional, Tuple
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
-from benchmarking import ephnogram  # noqa: E402
-from benchmarking.datasets import CIRCOR_TRAINING, EPHNOGRAM_ROOT, MANUAL_ROOT, PASCAL_ROOT, PHYSIONET_2016  # noqa: E402
+from benchmarking import ephnogram, senssmarttech  # noqa: E402
+from benchmarking.datasets import (  # noqa: E402
+    CIRCOR_TRAINING,
+    EPHNOGRAM_ROOT,
+    MANUAL_ROOT,
+    PASCAL_ROOT,
+    PHYSIONET_2016,
+    SENSSMARTTECH_ROOT,
+)
 from benchmarking.scoring import (  # noqa: E402
     DEFAULT_TOLERANCES_SEC,
     PHYSIONET_TEST_SETS,
@@ -46,7 +53,7 @@ from benchmarking.split import (  # noqa: E402
     unseen_source_annotations,
 )
 from pcg import annotation, audio  # noqa: E402
-from pcg.engine import EngineConfig, run_analysis  # noqa: E402
+from pcg.engine import AudioSignal, EngineConfig, run_analysis  # noqa: E402
 from pcg.engine.defects import KIND_PLAUSIBILITY  # noqa: E402
 
 BPM_TOLERANCE = 5.0
@@ -164,14 +171,27 @@ def _eval_pascal_one(task: Tuple[str, str, List[float]]) -> Optional[Dict[str, A
 def _eval_ephnogram_one(task: Tuple[ephnogram.Record]) -> Optional[Dict[str, Any]]:
     record = task[0]
     ecg, sig = ephnogram.read_record(record.header)
-    ref = ephnogram.ecg_reference(ecg)
+    info = {"file": record.name, "subject": record.subject, "activity": record.activity}
+    return _eval_against_ecg(info, ephnogram.ecg_reference(ecg), sig, ephnogram.S1_DELAY_SEC)
+
+
+def _eval_senssmarttech_one(task: Tuple[senssmarttech.Record]) -> Optional[Dict[str, Any]]:
+    ref, sig = senssmarttech.read_record(task[0])
+    info = {"file": task[0].name, "subject": task[0].subject}
+    return _eval_against_ecg(info, ref, sig, senssmarttech.S1_DELAY_SEC)
+
+
+def _eval_against_ecg(
+    info: Dict[str, Any], ref: ephnogram.EcgReference, sig: AudioSignal, s1_delay_sec: float,
+) -> Optional[Dict[str, Any]]:
     if not len(ref.r_peaks):
         return None
-    gt_s1 = (ref.r_peaks + ephnogram.S1_DELAY_SEC).tolist()
+    s1 = ref.r_peaks + s1_delay_sec
+    s1 = s1[s1 < sig.duration_sec]  # the sound of a last heartbeat can come after the recording stops
+    gt_s1 = s1.tolist()
     tol = max(DEFAULT_TOLERANCES_SEC)
-    windows = [(a + ephnogram.S1_DELAY_SEC - tol, b + ephnogram.S1_DELAY_SEC + tol) for a, b in ref.windows]
-    info = {"file": record.name, "subject": record.subject, "activity": record.activity,
-            "scored_sec": sum(b - a for a, b in ref.windows)}
+    windows = [(a + s1_delay_sec - tol, min(b + s1_delay_sec, gt_s1[-1]) + tol) for a, b in ref.windows]
+    info["scored_sec"] = sum(b - a for a, b in ref.windows)
     res = run_analysis(sig, _CFG or EngineConfig())
     if not res.ok or res.timeline is None:
         return {**info, "failed": True, **_failed_counts({"s1": gt_s1}),
@@ -189,7 +209,7 @@ def _eval_ephnogram_one(task: Tuple[ephnogram.Record]) -> Optional[Dict[str, Any
     }
 
 
-def _ephnogram_cohort(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _ecg_cohort(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     by_rate: Dict[str, Dict[str, int]] = {}
     for r in rows:
         for band, counts in r["by_rate"].items():
@@ -202,7 +222,7 @@ def _ephnogram_cohort(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         "scored_hours": round(sum(r["scored_sec"] for r in rows) / 3600.0, 2),
         "by_rate": by_rate,
         "per_file": {
-            r["file"]: {"activity": r["activity"], "f1": round(100.0 * derive_metrics(r["s1"]["0.1"])["f1"], 2),
+            r["file"]: {**({"activity": r["activity"]} if "activity" in r else {}), "f1": round(100.0 * derive_metrics(r["s1"]["0.1"])["f1"], 2),
                         "swapped_windows": r["swapped"][0], "windows": r["swapped"][1], "flagged": r["flagged"]}
             for r in rows
         },
@@ -293,7 +313,10 @@ COHORT_TITLES = {
     "pascal": "PASCAL A+B",
     "ephnogram_dev": "EPHNOGRAM, development (in training)",
     "ephnogram_test": "EPHNOGRAM, final test",
+    "senssmarttech_dev": "SensSmartTech, development",
+    "senssmarttech_test": "SensSmartTech, final test",
 }
+ECG_COHORTS = ("ephnogram_dev", "ephnogram_test", "senssmarttech_dev", "senssmarttech_test")
 
 
 def print_table(results: Dict[str, Any], base: Optional[Dict[str, Any]] = None) -> None:
@@ -324,7 +347,7 @@ def print_table(results: Dict[str, Any], base: Optional[Dict[str, Any]] = None) 
         if cohort in results:
             m = results[cohort]["swaps"]
             print(f"  {title:44s}{m['windows']:9d}{m['swapped_pct']:11.2f}%{m['files_affected']:10d}")
-    for cohort in ("ephnogram_dev", "ephnogram_test"):
+    for cohort in ECG_COHORTS:
         if cohort in results:
             print(f"\n  {COHORT_TITLES[cohort] + ' S1 by heart rate':44s}{'beats':>9s}{'found':>12s}{'swapped':>10s}")
             for band, m in results[cohort]["by_rate"].items():
@@ -355,6 +378,7 @@ def run_suite(
     include_physionet: bool = True,
     include_pascal: bool = True,
     include_ephnogram: bool = True,
+    include_senssmarttech: bool = True,
     final_test: bool = False,
     baseline_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
@@ -400,7 +424,14 @@ def run_suite(
                 continue
             tasks = [(r,) for r in ephnogram.cohort_records(EPHNOGRAM_ROOT, side)]
             tasks.sort(key=lambda t: -t[0].header.with_suffix(".dat").stat().st_size)
-            results[cohort] = _ephnogram_cohort(_run_pool(_eval_ephnogram_one, tasks, jobs, cfg_dict))
+            results[cohort] = _ecg_cohort(_run_pool(_eval_ephnogram_one, tasks, jobs, cfg_dict))
+
+    if include_senssmarttech and SENSSMARTTECH_ROOT.is_dir():
+        for side, cohort in (("development", "senssmarttech_dev"), ("test", "senssmarttech_test")):
+            if side == "test" and not final_test:
+                continue
+            tasks = [(r,) for r in senssmarttech.cohort_records(SENSSMARTTECH_ROOT, side)]
+            results[cohort] = _ecg_cohort(_run_pool(_eval_senssmarttech_one, tasks, jobs, cfg_dict, 2))
 
     base = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path is not None else None
     print_table(results, base)
@@ -414,8 +445,9 @@ def main() -> int:
     ap.add_argument("--no-physionet", action="store_true")
     ap.add_argument("--no-pascal", action="store_true")
     ap.add_argument("--no-ephnogram", action="store_true")
+    ap.add_argument("--no-senssmarttech", action="store_true")
     ap.add_argument("--final-test", action="store_true",
-                    help="also score the EPHNOGRAM test people; use it to confirm a finished change, not to tune")
+                    help="also score the EPHNOGRAM and SensSmartTech test people; use it to confirm a finished change, not to tune")
     ap.add_argument("--baseline", type=Path, default=None)
     ap.add_argument("--output", type=Path, default=None)
     args = ap.parse_args()
@@ -426,6 +458,7 @@ def main() -> int:
         include_physionet=not args.no_physionet,
         include_pascal=not args.no_pascal,
         include_ephnogram=not args.no_ephnogram,
+        include_senssmarttech=not args.no_senssmarttech,
         final_test=args.final_test,
         baseline_path=args.baseline,
     )

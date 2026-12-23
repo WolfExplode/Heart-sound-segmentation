@@ -410,7 +410,7 @@
     "files": 32,
     "failed": 0,
     "bpm": {
-      "windows": 4616,
+      "windows": 4615,
       "median_error": 0.368,
       "within_5bpm_pct": 99.632,
       "mean_file_within_5bpm_pct": 99.699
@@ -421,32 +421,32 @@
       "poor_s1_flagged": 0
     },
     "swaps": {
-      "windows": 4616,
+      "windows": 4615,
       "swapped": 1,
       "swapped_pct": 0.022,
       "files_affected": 1
     },
     "s1": {
       "0.06": {
-        "tp": 77804,
-        "fn": 659,
-        "fp": 510,
+        "tp": 77802,
+        "fn": 657,
+        "fp": 508,
         "flip": 136,
-        "se": 99.16,
-        "ppv": 99.349,
-        "f1": 99.254,
-        "mean_file_f1": 99.396,
+        "se": 99.163,
+        "ppv": 99.351,
+        "f1": 99.257,
+        "mean_file_f1": 99.449,
         "worst_file_f1": 87.938
       },
       "0.1": {
-        "tp": 78078,
-        "fn": 385,
-        "fp": 236,
+        "tp": 78076,
+        "fn": 383,
+        "fp": 234,
         "flip": 146,
-        "se": 99.509,
-        "ppv": 99.699,
-        "f1": 99.604,
-        "mean_file_f1": 99.658,
+        "se": 99.512,
+        "ppv": 99.701,
+        "f1": 99.606,
+        "mean_file_f1": 99.71,
         "worst_file_f1": 93.273
       }
     },
@@ -454,12 +454,12 @@
     "scored_hours": 12.54,
     "by_rate": {
       "under 100": {
-        "beats": 27765,
-        "found": 27680,
+        "beats": 27762,
+        "found": 27678,
         "swapped": 14
       },
       "100-130": {
-        "beats": 35123,
+        "beats": 35122,
         "found": 35074,
         "swapped": 16
       },
@@ -491,9 +491,9 @@
       },
       "ECGPCG0020": {
         "activity": "Rest: laying on bed",
-        "f1": 99.93,
+        "f1": 100.0,
         "swapped_windows": 0,
-        "windows": 103,
+        "windows": 101,
         "flagged": false
       },
       "ECGPCG0021": {
@@ -568,9 +568,9 @@
       },
       "ECGPCG0044": {
         "activity": "Exercise: walking at constant speed (3.7 km/h)",
-        "f1": 99.98,
+        "f1": 100.0,
         "swapped_windows": 0,
-        "windows": 162,
+        "windows": 163,
         "flagged": false
       },
       "ECGPCG0046": {
@@ -694,7 +694,7 @@
       },
       "ECGPCG0009": {
         "activity": "Rest: sitting on armchair",
-        "f1": 98.41,
+        "f1": 100.0,
         "swapped_windows": 0,
         "windows": 3,
         "flagged": false
@@ -706,7 +706,7 @@
     "failed": 0,
     "bpm": {
       "windows": 4691,
-      "median_error": 0.438,
+      "median_error": 0.437,
       "within_5bpm_pct": 99.787,
       "mean_file_within_5bpm_pct": 99.814
     },
@@ -724,37 +724,37 @@
     "s1": {
       "0.06": {
         "tp": 80838,
-        "fn": 577,
-        "fp": 449,
+        "fn": 572,
+        "fp": 448,
         "flip": 142,
-        "se": 99.291,
-        "ppv": 99.448,
-        "f1": 99.369,
-        "mean_file_f1": 99.19,
+        "se": 99.297,
+        "ppv": 99.449,
+        "f1": 99.373,
+        "mean_file_f1": 99.194,
         "worst_file_f1": 91.8
       },
       "0.1": {
-        "tp": 81060,
-        "fn": 355,
+        "tp": 81059,
+        "fn": 351,
         "fp": 227,
         "flip": 150,
-        "se": 99.564,
+        "se": 99.569,
         "ppv": 99.721,
-        "f1": 99.642,
-        "mean_file_f1": 99.444,
+        "f1": 99.645,
+        "mean_file_f1": 99.446,
         "worst_file_f1": 91.892
       }
     },
     "people": 11,
-    "scored_hours": 12.68,
+    "scored_hours": 12.67,
     "by_rate": {
       "under 100": {
-        "beats": 25434,
-        "found": 25370,
+        "beats": 25431,
+        "found": 25369,
         "swapped": 19
       },
       "100-130": {
-        "beats": 37264,
+        "beats": 37262,
         "found": 37019,
         "swapped": 111
       },
@@ -786,7 +786,7 @@
       },
       "ECGPCG0027": {
         "activity": "Exercise: pedaling a stationary bicycle",
-        "f1": 99.99,
+        "f1": 100.0,
         "swapped_windows": 0,
         "windows": 180,
         "flagged": false
@@ -807,7 +807,7 @@
       },
       "ECGPCG0033": {
         "activity": "Exercise: pedaling a stationary bicycle",
-        "f1": 99.97,
+        "f1": 100.0,
         "swapped_windows": 0,
         "windows": 91,
         "flagged": false
@@ -884,7 +884,7 @@
       },
       "ECGPCG0054": {
         "activity": "Exercise: Bruce protocol treadmill stress test",
-        "f1": 99.83,
+        "f1": 99.84,
         "swapped_windows": 0,
         "windows": 152,
         "flagged": false
@@ -961,7 +961,7 @@
       },
       "ECGPCG0016": {
         "activity": "Rest: laying on bed",
-        "f1": 99.98,
+        "f1": 100.0,
         "swapped_windows": 0,
         "windows": 180,
         "flagged": false
@@ -989,6 +989,2158 @@
       },
       "ECGPCG0040": {
         "activity": "Rest: sitting on armchair",
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      }
+    }
+  },
+  "senssmarttech_dev": {
+    "files": 157,
+    "failed": 0,
+    "bpm": {
+      "windows": 469,
+      "median_error": 0.385,
+      "within_5bpm_pct": 100.0,
+      "mean_file_within_5bpm_pct": 100.0
+    },
+    "warnings": {
+      "flagged": 0,
+      "poor_s1": 0,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 469,
+      "swapped": 0,
+      "swapped_pct": 0.0,
+      "files_affected": 0
+    },
+    "s1": {
+      "0.06": {
+        "tp": 8245,
+        "fn": 41,
+        "fp": 33,
+        "flip": 1,
+        "se": 99.505,
+        "ppv": 99.601,
+        "f1": 99.553,
+        "mean_file_f1": 99.575,
+        "worst_file_f1": 79.167
+      },
+      "0.1": {
+        "tp": 8276,
+        "fn": 10,
+        "fp": 2,
+        "flip": 0,
+        "se": 99.879,
+        "ppv": 99.976,
+        "f1": 99.928,
+        "mean_file_f1": 99.934,
+        "worst_file_f1": 96.053
+      }
+    },
+    "people": 16,
+    "scored_hours": 1.27,
+    "by_rate": {
+      "under 100": {
+        "beats": 2402,
+        "found": 2401,
+        "swapped": 0
+      },
+      "100-130": {
+        "beats": 4633,
+        "found": 4630,
+        "swapped": 0
+      },
+      "130-160": {
+        "beats": 1055,
+        "found": 1055,
+        "swapped": 0
+      },
+      "160 and over": {
+        "beats": 196,
+        "found": 190,
+        "swapped": 0
+      }
+    },
+    "per_file": {
+      "11_18-48-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-49-42": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-50-28": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-55-34": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-56-20": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-57-17": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-58-14": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-59-02": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_18-59-53": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_19-03-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "11_19-07-12": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-23-52": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-24-49": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-25-42": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-26-40": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-33-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-34-22": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-35-14": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "12_19-36-02": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-34-00": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-35-27": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-37-09": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-37-55": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-45-39": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-46-25": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-47-13": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-48-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-49-42": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-52-01": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "17_08-53-23": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-37-08": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-38-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-38-59": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-47-55": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-48-41": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-49-27": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-50-13": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-51-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-53-24": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-55-09": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_14-57-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "19_15-05-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-09-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-11-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-12-41": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-25-13": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-26-08": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-26-55": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-27-42": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-29-01": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-31-08": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "1_10-32-38": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-24-09": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-24-58": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-25-45": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-32-31": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-33-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-34-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-34-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-35-40": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-36-29": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-37-58": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-39-57": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "22_10-44-14": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-13-24": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-14-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-14-59": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-20-28": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-21-14": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-22-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-22-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-25-02": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "24_14-25-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-40-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-42-08": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-43-22": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-44-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-49-46": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-51-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-52-07": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-52-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-54-49": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-57-35": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "26_15-58-23": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-37-56": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-38-44": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-39-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-48-32": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-49-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-50-06": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-50-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-51-41": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-52-28": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-53-44": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-54-32": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-55-53": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_10-58-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_11-04-41": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "27_11-05-56": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-18-52": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-19-38": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-20-26": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-29-17": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-30-03": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-30-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-31-44": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-32-31": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "30_10-33-16": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-17-40": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-18-26": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-19-12": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-31-14": {
+        "f1": 96.05,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-31-59": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-33-49": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-34-35": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-35-25": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-36-13": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "31_11-37-07": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "3_10-08-25": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "3_10-09-17": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "3_10-10-05": {
+        "f1": 97.92,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "3_10-21-32": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 2,
+        "flagged": false
+      },
+      "3_10-22-19": {
+        "f1": 99.08,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "3_10-23-07": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "4_11-27-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "4_11-28-18": {
+        "f1": 98.55,
+        "swapped_windows": 0,
+        "windows": 2,
+        "flagged": false
+      },
+      "4_11-29-07": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_08-59-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-00-20": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-01-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-07-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-08-40": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-09-37": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-10-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-11-57": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "5_09-14-32": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-16-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-17-24": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-18-43": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-23-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-23-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-24-36": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-25-24": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-26-11": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-28-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "7_14-29-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_13-52-23": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_13-53-11": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_13-53-57": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-02-00": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-02-46": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-03-34": {
+        "f1": 98.08,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-04-21": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-05-09": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-06-03": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-08-16": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "9_14-10-21": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      }
+    }
+  },
+  "senssmarttech_test": {
+    "files": 178,
+    "failed": 0,
+    "bpm": {
+      "windows": 532,
+      "median_error": 0.398,
+      "within_5bpm_pct": 100.0,
+      "mean_file_within_5bpm_pct": 100.0
+    },
+    "warnings": {
+      "flagged": 0,
+      "poor_s1": 0,
+      "poor_s1_flagged": 0
+    },
+    "swaps": {
+      "windows": 532,
+      "swapped": 0,
+      "swapped_pct": 0.0,
+      "files_affected": 0
+    },
+    "s1": {
+      "0.06": {
+        "tp": 9207,
+        "fn": 17,
+        "fp": 16,
+        "flip": 0,
+        "se": 99.816,
+        "ppv": 99.827,
+        "f1": 99.821,
+        "mean_file_f1": 99.837,
+        "worst_file_f1": 96.552
+      },
+      "0.1": {
+        "tp": 9220,
+        "fn": 4,
+        "fp": 3,
+        "flip": 1,
+        "se": 99.957,
+        "ppv": 99.967,
+        "f1": 99.962,
+        "mean_file_f1": 99.965,
+        "worst_file_f1": 98.113
+      }
+    },
+    "people": 16,
+    "scored_hours": 1.43,
+    "by_rate": {
+      "under 100": {
+        "beats": 2847,
+        "found": 2847,
+        "swapped": 0
+      },
+      "100-130": {
+        "beats": 4999,
+        "found": 4996,
+        "swapped": 0
+      },
+      "130-160": {
+        "beats": 1188,
+        "found": 1187,
+        "swapped": 1
+      },
+      "160 and over": {
+        "beats": 190,
+        "found": 190,
+        "swapped": 0
+      }
+    },
+    "per_file": {
+      "10_18-12-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-13-23": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-14-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-22-29": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-23-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-24-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-24-55": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-31-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "10_18-34-40": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "13_20-07-34": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "13_20-08-25": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "13_20-09-20": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "13_20-12-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "13_20-13-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "13_20-14-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 2,
+        "flagged": false
+      },
+      "13_20-16-27": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "13_20-17-55": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-29-28": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-30-20": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-31-11": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-37-49": {
+        "f1": 98.28,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-38-35": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-39-22": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-40-14": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-41-43": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "14_09-43-45": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-09-00": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-09-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-10-37": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-16-49": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-17-35": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-18-21": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-19-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-19-58": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-20-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-22-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "15_10-28-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_10-50-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_10-51-17": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_10-52-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-00-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-00-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-01-37": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-02-28": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-04-03": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-06-12": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-11-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "16_11-12-40": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-28-07": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-29-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-30-19": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-34-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-34-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-35-36": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-36-24": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-37-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-39-01": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "18_10-42-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-29-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-30-11": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-30-59": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-37-52": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-38-38": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-39-25": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-40-17": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-41-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-42-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-43-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-45-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "20_15-49-37": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "21_14-20-02": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "21_14-24-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "21_14-25-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "21_14-26-19": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "21_14-27-07": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "21_14-27-56": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "21_14-28-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "23_13-36-01": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "23_13-37-37": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "23_13-42-13": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "23_13-44-35": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "23_13-45-39": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "23_13-46-31": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "23_13-51-05": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-45-17": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-46-05": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-46-56": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-51-30": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-52-16": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-53-08": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-53-55": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-54-43": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "25_13-55-32": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-49-45": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-50-37": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-51-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-56-30": {
+        "f1": 99.3,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-57-17": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-58-05": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-58-51": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_11-59-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_12-00-41": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_12-01-29": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_12-02-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_12-03-12": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "28_12-06-12": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_09-49-57": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_09-50-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_09-51-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_09-55-39": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_09-56-26": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 2,
+        "flagged": false
+      },
+      "29_09-57-59": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_09-58-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_09-59-40": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_10-01-22": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_10-03-52": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "29_10-09-09": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-08-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-09-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-09-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-18-27": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-19-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-20-02": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-28-11": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-28-59": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-29-47": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-30-35": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-31-23": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-32-31": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-33-19": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-34-28": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "2_14-35-20": {
+        "f1": 98.15,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-05-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-06-06": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-06-53": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-14-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-15-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-15-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-16-36": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-17-22": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-18-10": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-18-56": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-19-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-20-36": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-21-28": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "32_12-22-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-43-42": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-44-34": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-45-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-46-25": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-52-15": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-53-03": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-53-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-54-39": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-55-27": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-56-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-57-05": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-57-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_10-58-54": {
+        "f1": 98.11,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_11-01-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_11-03-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_11-05-07": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_11-09-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_11-14-37": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_11-15-31": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "6_11-26-54": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_12-52-50": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_12-53-38": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_12-54-24": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-04-53": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-06-18": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-07-16": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-08-04": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-09-16": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-13-33": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-14-48": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-17-44": {
+        "f1": 100.0,
+        "swapped_windows": 0,
+        "windows": 3,
+        "flagged": false
+      },
+      "8_13-21-39": {
         "f1": 100.0,
         "swapped_windows": 0,
         "windows": 3,

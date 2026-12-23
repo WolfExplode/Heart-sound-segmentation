@@ -2,7 +2,7 @@
 
 ```powershell
 python -m benchmarking.run_benchmark --jobs 10 --output outputs/after.json --baseline benchmarking/baseline.json
-python -m benchmarking.run_benchmark --final-test                              # also the EPHNOGRAM test people
+python -m benchmarking.run_benchmark --final-test                              # also the final-test people
 ```
 
 [baseline.json](baseline.json) holds the results of the bundled models. Replace it when you accept a change.
@@ -17,6 +17,8 @@ python -m benchmarking.run_benchmark --final-test                              #
 | PASCAL A+B | A dataset never used in training; the best check on unfamiliar audio |
 | EPHNOGRAM, development | Rest, cycling, walking and treadmill tests, with beats taken from a simultaneous ECG. The models train on these people, so use it only to spot regressions |
 | EPHNOGRAM, final test | The same for other people. Scored only with `--final-test` |
+| SensSmartTech, development | Healthy adults before and after exercise, with beats taken from a simultaneous ECG. Never used in training |
+| SensSmartTech, final test | The same for other people. Scored only with `--final-test` |
 
 **Pooled F1** counts every beat equally, so hours-long recordings dominate it. **File mean** counts
 every recording equally. A failed analysis scores as every beat missed. Structural defects
@@ -32,7 +34,8 @@ many of them the plausibility gate warned about.
 
 [ephnogram.py](ephnogram.py) marks an S1 40 ms after each R wave, without looking at the sound. S2 comes
 much later, so a swap cannot be mistaken for a timing error. Each recording's ECG is scored only where two
-different R-wave detectors agree on every beat and the rhythm is steady for at least 10 seconds.
+different R-wave detectors agree on every beat and the rhythm is steady for at least 10 seconds. An S1 that would
+come after the recording stops is not counted.
 
 - About 25 hours from 21 people are scored: 32 recordings on each side of the split.
 - [ephnogram_split.json](ephnogram_split.json) divides people, not recordings. It balances minutes of each
@@ -45,6 +48,16 @@ different R-wave detectors agree on every beat and the rhythm is steady for at l
 - Movement that spoils the ECG usually spoils the sound too, so the scores lean towards easier stretches.
 - There is no S2 reference, and ectopic beats are left out.
 
+## SensSmartTech
+
+[senssmarttech.py](senssmarttech.py) reads 338 half-minute recordings of 32 people, made with a chest sensor at the
+apex. The reference comes from the ECG as for EPHNOGRAM, using whichever of the four leads shows the most beats.
+
+- S1 is marked 70 ms after each R wave, because the sound comes later here than in EPHNOGRAM. That was measured on the
+  development people with this engine, so trust the 60 ms scores less than the 100 ms ones.
+- The 16 development people were picked at random, before anything was scored. The final-test rule above applies here too.
+- Three recordings without 10 steady seconds of ECG are left out.
+
 ## PhysioNet 2016
 
 The six training sets come from different hospitals and devices, so they are split whole: the models train on
@@ -56,6 +69,21 @@ noisy stretches.
 - Set A shares patients with the 792 recordings of Springer's `example_data.mat`, so never train on it.
 - The training mix was chosen after looking at these sets, so their scores are slightly optimistic. The decoder's
   settings were not: they were tuned on cross-validated training recordings.
+
+## PASCAL's swapped clips
+
+About a dozen of the 105 clips come out with S1 and S2 the wrong way round. Nearly all have a heart rate of 110 BPM or
+more, where systole and diastole last about equally long, so timing does not show which sound is S1.
+
+- Some of these labels may be reversed. The labelled S1 is the higher-pitched sound in 12 of the 14 clips, against
+  about 1 in 10 of the others, although the network uses pitch too, so its errors would look like this either way.
+  In three clips (`141_..._C`, `153_..._B`, `154_..._B`) the labelled systole also varies about twice as much from
+  beat to beat as diastole, which is unusual. The rest cannot be settled from timing.
+- Swaps in CirCor look the same: 28 of 29 out-of-source swaps were at 109 BPM or more.
+- A rule that swaps labels back, using the expected systole, its steadiness and the network's own evidence, was
+  cross-validated on training recordings. It broke more correct recordings than it fixed, so there is none.
+- A fast heart alone is not the problem. SensSmartTech, whose reference is an ECG, has no swapped windows at any heart
+  rate. It covers only healthy adults at one chest position.
 
 ## Comparison with published methods
 
@@ -109,4 +137,5 @@ python -m benchmarking.split --assign-new  # assign it, then retrain
 | Annotated recordings | `inputs/`, else `../bpm_analysis/inputs` | `PCG_MANUAL_INPUTS` |
 | Public datasets | `../cardiology-research-library/Datasets/PCG` | `PCG_DATASETS` |
 
-The dataset folder holds `circor-digiscope-1.0.3/training_data`, `physionet-challenge-2016`, `pascal-chs-2011` and `physionet-ephnogram`.
+The dataset folder holds `circor-digiscope-1.0.3/training_data`, `physionet-challenge-2016`, `pascal-chs-2011`,
+`physionet-ephnogram` and `senssmarttech`.

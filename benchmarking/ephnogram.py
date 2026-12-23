@@ -124,7 +124,7 @@ def ecg_reference(ecg: np.ndarray, *, agree_sec: float = 0.05, min_window_sec: f
     agreed = nearest(a, b) <= agree_sec
     lonely_b = b[nearest(b, a) > agree_sec]
     rr = np.diff(a)
-    usual_rr = median_filter(rr, size=9, mode="nearest")
+    usual_rr = median_filter(rr, size=9, mode="mirror")  # "nearest" would compare the first interval with itself
     good = agreed[:-1] & agreed[1:] & (rr >= 0.27) & (rr <= 2.0) & (np.abs(rr - usual_rr) <= 0.2 * usual_rr)
     good &= np.searchsorted(lonely_b, a[1:]) == np.searchsorted(lonely_b, a[:-1])
 
