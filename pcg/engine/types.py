@@ -273,3 +273,17 @@ class MetricsResult:
     hrv_summary: Dict[str, Any]
     peak_bpm_time_sec: Optional[float] = None
     recovery_end_time_sec: Optional[float] = None
+    uncertain_bpm: Optional[np.ndarray] = None  # the curve where the beats are doubtful, NaN elsewhere
+
+    @property
+    def full_bpm(self) -> np.ndarray:
+        """The BPM curve with its uncertain stretches filled in."""
+        if self.uncertain_bpm is None:
+            return self.smoothed_bpm
+        return np.where(np.isfinite(self.smoothed_bpm), self.smoothed_bpm, self.uncertain_bpm)
+
+    @property
+    def uncertain_fraction(self) -> float:
+        """Share of the known BPM curve that is uncertain."""
+        known = int(np.isfinite(self.full_bpm).sum())
+        return 1.0 - float(np.isfinite(self.smoothed_bpm).sum()) / known if known else 0.0

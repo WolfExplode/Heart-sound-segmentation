@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO, Tuple
 import numpy as np
 
 from pcg import analysis, annotation, audio, batch
-from pcg.export import annotation_bpm_curve
+from pcg.export import annotation_bpm_curve, reported_bpm_series
 
 SCHEMA_VERSION = 1
 SOURCES = ("auto", "annotation", "analysis")
@@ -116,8 +116,10 @@ class _Reader:
                    stale=bool(analysis.stale_reasons(a, self.params, self.code)))
         if rec["confidence"] is not None:
             rec["confidence"] = round(float(rec["confidence"]), 3)
-        trace = a.trace("BPM")
-        times, bpm = (trace.times(), trace.y) if trace is not None else ((), ())
+        times, bpm = reported_bpm_series(a)
+        certain = a.trace("BPM")
+        if certain is not None and np.isfinite(bpm).sum() > np.isfinite(certain.y).sum():
+            rec["warnings"].append("the detector doubts most of this BPM curve")
         _finish(rec, times, bpm, a.duration_sec, self.start, self.end)
 
 

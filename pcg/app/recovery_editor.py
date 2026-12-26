@@ -94,7 +94,7 @@ class RecoveryEditor:
     def add(self, x):
         if float(x) in self.starts:
             return
-        src = self.ws._bpm_extreme_source() if self.ws.analysis is not None else None
+        src = self.ws._recovery_source() if self.ws.analysis is not None else None
         if src is None:
             return
         t, y = src[:2]
@@ -146,7 +146,7 @@ class RecoveryEditor:
         self.items.clear()
         self.lines.clear()
         self.positions.clear()
-        src = self.ws._bpm_extreme_source() if self.ws.analysis is not None else None
+        src = self.ws._recovery_source() if self.ws.analysis is not None else None
         if src is None:
             self.markers.setData([], [])
             self.source = ""

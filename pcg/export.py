@@ -10,6 +10,8 @@ import numpy as np
 from pcg import analysis, annotation as an
 from pcg.clock import clock_text
 from pcg.engine import EngineConfig
+from pcg.engine.metrics import reported_bpm
+from pcg.present.traces import BPM, UNCERTAIN_BPM
 
 
 def annotation_bpm_curve(spans: an.Spans, params: Optional[dict] = None) -> Tuple[np.ndarray, np.ndarray]:
@@ -41,10 +43,27 @@ def resolve_bpm_series(
         else:
             t, bpm = an.bpm_series(annotation_spans)
         return np.asarray(t, dtype=np.float64), np.asarray(bpm, dtype=np.float64), "bpm_annotation"
-    tr = a.trace("BPM")
+    tr = a.trace(BPM)
     if tr is None:
         raise ValueError("This Analysis has no BPM trace.")
-    return np.asarray(tr.times(), dtype=np.float64), np.asarray(tr.y, dtype=np.float64), "bpm"
+    if smoothed:  # for charts, which draw the uncertain part themselves
+        return np.asarray(tr.times(), dtype=np.float64), np.asarray(tr.y, dtype=np.float64), "bpm"
+    return (*reported_bpm_series(a), "bpm")
+
+
+def reported_bpm_series(a: analysis.Analysis) -> Tuple[np.ndarray, np.ndarray]:
+    """The Analysis BPM curve that figures and exports use; see ``reported_bpm``."""
+    tr, uncertain = a.trace(BPM), uncertain_bpm_series(a)
+    if tr is None:
+        return np.empty(0), np.empty(0)
+    y = np.asarray(tr.y, dtype=np.float64)
+    return np.asarray(tr.times(), dtype=np.float64), reported_bpm(y, None if uncertain is None else uncertain[1])
+
+
+def uncertain_bpm_series(a: analysis.Analysis) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """The Analysis BPM curve where the detector doubts its beats (NaN elsewhere), or None if it never does."""
+    tr = a.trace(UNCERTAIN_BPM)
+    return None if tr is None else (np.asarray(tr.times(), dtype=np.float64), np.asarray(tr.y, dtype=np.float64))
 
 
 def write_bpm_csv(

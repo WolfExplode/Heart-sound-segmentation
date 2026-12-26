@@ -15,6 +15,9 @@ from pcg.engine.types import BeatAttribution, PeakType, StateSpan
 if TYPE_CHECKING:
     from .gaps import GapDiagnostics
 
+BPM = "BPM"
+UNCERTAIN_BPM = "Uncertain BPM"  # the same curve where the detector doubts its beats
+
 LANE_SIGNAL = "signal"
 LANE_STATES = "states"
 LANE_BPM = "bpm"
@@ -382,9 +385,11 @@ def collect_traces(
 
     m = result.metrics
     if m is not None:
-        line("BPM", "Result", LANE_BPM, m.bpm_times, m.smoothed_bpm, unit="BPM", visible=True)
+        line(BPM, "Result", LANE_BPM, m.bpm_times, m.smoothed_bpm, unit="BPM", visible=True)
+        if m.uncertain_bpm is not None and np.isfinite(m.uncertain_bpm).any():
+            line(UNCERTAIN_BPM, "Result", LANE_BPM, m.bpm_times, m.uncertain_bpm, unit="BPM", visible=True, estimate=True)
         points("Instant BPM", "Result", LANE_BPM, m.bpm_times_raw, m.instant_bpm_raw, unit="BPM")
-        et, esys, edia = expected_intervals_from_bpm(m.bpm_times, m.smoothed_bpm, cfg.timeline)
+        et, esys, edia = expected_intervals_from_bpm(m.bpm_times, m.full_bpm, cfg.timeline)
         line("Expected systole from BPM", "Result", LANE_INTERVALS, et, esys, unit="s", role=ROLE_SYSTOLE, estimate=True)
         line("Expected diastole from BPM", "Result", LANE_INTERVALS, et, edia, unit="s", role=ROLE_DIASTOLE, estimate=True)
         hrv = m.windowed_hrv

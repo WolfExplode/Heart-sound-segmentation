@@ -66,3 +66,16 @@ def test_chart_export_rejects_reversed_bpm_axis(export_dialog, monkeypatch):
     dialog._export()
     assert messages == ["Max BPM must be greater than Min BPM."]
     assert not dialog.path
+
+
+def test_chart_draws_uncertain_bpm_apart_from_the_curve():
+    from pcg.app.chart import render_bpm_chart
+
+    t = np.arange(0.0, 10.0, 0.05)
+    solid, doubtful = np.where(t < 5, 100.0, np.nan), np.where(t >= 5, 150.0, np.nan)
+
+    def image(**kw):
+        return render_bpm_chart(t, solid, 0.0, 1.0, np.zeros(10), 0.0, 10.0, **kw)
+
+    assert image() == image(uncertain=(t, np.full(len(t), np.nan)))
+    assert image() != image(uncertain=(t, doubtful))

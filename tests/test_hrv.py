@@ -6,7 +6,7 @@ import pytest
 
 from pcg.engine import EngineConfig
 from pcg.engine.config import MetricsConfig
-from pcg.engine.metrics import calculate_global_hrv_frequency, calculate_metrics, calculate_windowed_hrv
+from pcg.engine.metrics import beat_support, calculate_global_hrv_frequency, calculate_metrics, calculate_windowed_hrv
 
 SR = 600
 
@@ -119,3 +119,38 @@ def test_annotation_chart_curve_breaks_across_gaps():
     t, bpm = annotation_bpm_curve(spans)
     assert np.all(np.diff(t) > 0) and np.isnan(bpm).sum() == 1
     assert 20 < t[np.isnan(bpm)][0] < 40
+
+
+def _with_doubt(n_beats, first, last):
+    """Beats at 100 BPM, except twice as many between *first* and *last* seconds, where FrameNet is unsure."""
+    beats = np.arange(n_beats) * 0.6 + 1.0
+    extra = beats[(beats > first) & (beats < last)] + 0.3
+    beats = np.sort(np.r_[beats, extra])
+    peaks = np.rint(beats * SR).astype(np.int64)
+    duration = beats[-1] + 1.0
+    t = np.arange(int(duration * 100)) / 100
+    probs = np.full((len(t), 4), 0.01)
+    probs[:, 1] = np.where((t > first) & (t < last), 0.6, 0.97)
+    return peaks, probs, duration
+
+
+def test_doubtful_beats_leave_the_reported_bpm():
+    peaks, probs, duration = _with_doubt(200, 50.0, 60.0)
+    support = beat_support(peaks, SR, probs, 100)
+    assert len(support) == len(peaks) - 1 and support.max() == pytest.approx(0.97)
+    cfg = MetricsConfig(instant_bpm_outlier_mad_k=1e9)  # let the wrong beats through
+    plain = calculate_metrics(peaks, SR, duration, cfg)
+    m = calculate_metrics(peaks, SR, duration, cfg, support=support)
+    assert plain.bpm_summary["max_bpm"] > 150 and np.isnan(plain.uncertain_bpm).all()
+    # Smoothing still carries a little of the doubtful stretch past the margin
+    assert m.bpm_summary["max_bpm"] < 120 and m.hrv_summary["max_bpm"] < 120
+    middle = np.searchsorted(m.bpm_times, 55.0)
+    assert np.isnan(m.smoothed_bpm[middle]) and m.uncertain_bpm[middle] > 150
+    np.testing.assert_array_equal(m.full_bpm, plain.smoothed_bpm)
+
+
+def test_a_mostly_doubtful_curve_is_marked_but_still_gives_figures():
+    peaks, probs, duration = _with_doubt(200, 10.0, 110.0)
+    m = calculate_metrics(peaks, SR, duration, support=beat_support(peaks, SR, probs, 100))
+    assert m.uncertain_fraction > 0.8 and np.isfinite(m.smoothed_bpm).any()
+    assert m.bpm_summary["max_bpm"] == pytest.approx(np.nanmax(m.full_bpm))

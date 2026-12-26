@@ -110,7 +110,7 @@ even with `--top`. Each recording has all of these keys, `null` when unknown:
 | `status` | `ok`, `no_bpm`, `not_analyzed` or `error` (explained in `error`) |
 | `source` | `annotation` (labels saved by a person, used when present) or `analysis` (engine output). Force one with `--source` |
 | `max_bpm`, `min_bpm`, `mean_bpm`, `max_bpm_time_sec`, `min_bpm_time_sec` | from the BPM curve, smoothed over about 3 seconds |
-| `bpm_coverage` | fraction of the window with a known BPM |
+| `bpm_coverage` | fraction of the window with a known BPM that the detector does not doubt |
 | `warnings` | reasons to doubt the numbers. An empty list is not proof that they are right |
 | `confidence`, `stale`, `channel` | Analysis only: detector confidence from 0 to 1, whether the engine has changed since, and the channel used |
 
@@ -123,6 +123,10 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
   placed from the rhythm, marked `nominal_s2`, and left out of new Annotations.
 - **Gaps stay blank.** Where no usable beat is found for more than 4 seconds, the BPM curve, chart and CSV
   have no values.
+- **Uncertain BPM is dashed.** Where the detector doubts its beats, usually because of handling noise or knocks, the
+  curve is dashed and does not count towards the maximum, minimum, mean, CSV or `query` results. Recovery lines still
+  use it, so that a brief doubtful stretch does not end them. If more than half of the curve is doubtful, all of
+  it counts, and `query` says so. A solid line can still be wrong.
 - **HRV** uses only intervals that fit the local rhythm. Windows with
   under 80% usable intervals are blank, and LF/HF needs two minutes of clean data. S1 timing error
   still inflates beat-to-beat measures such as RMSSD in noisy recordings.

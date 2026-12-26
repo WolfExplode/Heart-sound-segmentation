@@ -134,3 +134,26 @@ def test_wfdb_heart_sound_is_a_recording(tmp_path, fmt, dtype):
     [r] = query.query([header], lib, analyze=True)
     assert r["status"] == "ok" and abs(r["mean_bpm"] - 75) < 3
     assert batch.rename_with_bpm(header, {"start_bpm": 1, "min_bpm": 1, "max_bpm": 1})[0] is None
+
+
+def test_figures_from_a_mostly_doubtful_curve_come_with_a_warning(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pcg.present import Trace
+
+    t = np.arange(0.0, 10.0, 0.05)
+
+    def record(share):
+        solid, doubt = np.where(t < 10 * share, 100.0, np.nan), np.where(t < 10 * share, np.nan, 140.0)
+        traces = {"BPM": Trace("BPM", "Result", "bpm", "line", t, solid),
+                  "Uncertain BPM": Trace("Uncertain BPM", "Result", "bpm", "line", t, doubt)}
+        saved = SimpleNamespace(trace=traces.get, summary={}, channel="mixed", duration_sec=10.0)
+        monkeypatch.setattr(query, "_find_analysis", lambda lib, fp: "x")
+        monkeypatch.setattr(query.analysis, "load", lambda path: saved)
+        monkeypatch.setattr(query.analysis, "stale_reasons", lambda *a: [])
+        lib = SimpleNamespace(fingerprints=SimpleNamespace(get=lambda path: "fp"))
+        return query._Reader(lib, "analysis", 0.0, None).read(tmp_path / "a.wav")
+
+    mostly_sure, mostly_doubtful = record(0.9), record(0.2)
+    assert mostly_sure["max_bpm"] == 100 and not mostly_sure["warnings"]
+    assert mostly_doubtful["max_bpm"] == 140 and "doubts most" in mostly_doubtful["warnings"][0]

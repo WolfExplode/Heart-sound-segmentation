@@ -764,6 +764,14 @@ class Workspace(QtWidgets.QWidget):
     def _bpm_extreme_source(self) -> Optional[Tuple[np.ndarray, np.ndarray, str, str]]:
         return self.renderer.bpm_extreme_source(self.analysis)
 
+    def _recovery_source(self) -> Optional[Tuple[np.ndarray, np.ndarray, str, str]]:
+        """The curve recovery is measured on: uncertain stretches count, or a brief one would end the recovery."""
+        src = self._bpm_extreme_source()
+        uncertain = export.uncertain_bpm_series(self.analysis) if src is not None and not src[3] else None
+        if uncertain is None:
+            return src
+        return (src[0], np.where(np.isfinite(src[1]), src[1], uncertain[1]), *src[2:])
+
     def _update_bpm_extremes(self) -> None:
         if self.analysis is None:
             return
@@ -1405,6 +1413,7 @@ class Workspace(QtWidgets.QWidget):
                 img = render_bpm_chart(
                     t, bpm, env.t0, env.dt, env.y, max(t0, 0.0), min(t1, a.duration_sec),
                     bpm_range=opts.get("bpm_range", DEFAULT_BPM_RANGE),
+                    uncertain=None if use_ann else export.uncertain_bpm_series(a),
                 )
                 if not img.save(str(path)):
                     raise OSError("Could not write the image.")

@@ -17,7 +17,7 @@ import numpy as np
 from .beats import detect_beats
 from .config import DEFAULT_CONFIG, EngineConfig
 from .defects import Defect, check_bpm_plausibility, find_defects
-from .metrics import calculate_metrics
+from .metrics import beat_support, calculate_metrics
 from .models import load_networks, predict_states
 from .signal import condition_signal
 from .types import (
@@ -129,7 +129,10 @@ class Pipeline:
         if len(detection.s1_peaks) < 2:
             quality = QualityReport(failed=True, reasons=("fewer than 2 S1 peaks detected",))
         else:
-            metrics = calculate_metrics(detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics)
+            support = beat_support(
+                detection.s1_peaks, signal.sample_rate, detection.state_probs, signal.frame_rate, cfg.metrics)
+            metrics = calculate_metrics(
+                detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics, support=support)
             quality = check_bpm_plausibility(
                 metrics.bpm_times_raw if metrics is not None else np.empty(0),
                 metrics.instant_bpm_raw if metrics is not None else np.empty(0),

@@ -69,8 +69,9 @@ def bpm_over_time(result: EngineResult) -> Tuple[Optional[Tuple[np.ndarray, np.n
     m = result.metrics
     if m is None:
         return None, median_bpm
-    known = np.isfinite(m.smoothed_bpm)
-    return (m.bpm_times[known], m.smoothed_bpm[known]), median_bpm
+    bpm = m.full_bpm
+    known = np.isfinite(bpm)
+    return (m.bpm_times[known], bpm[known]), median_bpm
 
 
 def explain_span(span: StateSpan, *, sample_rate: int, bpm: float, cfg: TimelineConfig = TimelineConfig()) -> List[str]:

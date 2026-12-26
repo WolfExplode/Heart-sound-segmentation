@@ -11,6 +11,7 @@ from typing import Optional, Tuple
 import numpy as np
 from PySide6 import QtCore, QtGui
 
+from pcg.engine.metrics import reported_bpm
 from pcg.export import annotation_bpm_curve  # noqa: F401 - re-exported for callers/tests
 
 from . import theme
@@ -68,9 +69,10 @@ def _bpm_ticks(lower: float, upper: float) -> list[float]:
 
 
 def render_bpm_chart(bpm_t, bpm, env_t0: float, env_dt: float, env_y, t0: float, t1: float,
-                     size: Tuple[int, int] = SIZE, *, bpm_range: Tuple[float, float] = DEFAULT_BPM_RANGE) -> QtGui.QImage:
+                     size: Tuple[int, int] = SIZE, *, bpm_range: Tuple[float, float] = DEFAULT_BPM_RANGE,
+                     uncertain=None) -> QtGui.QImage:
     """The chart for [t0, t1] (seconds): *bpm* over *bpm_t*, and the uniformly sampled envelope.
-    Min and max are labelled from the curve as drawn."""
+    Min and max are labelled from the curve as drawn. *uncertain*, a ``(times, bpm)`` pair, is drawn dashed."""
     bpm_min, bpm_max = bpm_range
     if not (isfinite(bpm_min) and isfinite(bpm_max) and 0 <= bpm_min < bpm_max):
         raise ValueError("BPM axis limits must be finite and satisfy 0 <= minimum < maximum.")
@@ -138,25 +140,36 @@ def render_bpm_chart(bpm_t, bpm, env_t0: float, env_dt: float, env_y, t0: float,
         p.drawPolygon(poly)
 
     # BPM curve, broken where the BPM is missing.
-    path = QtGui.QPainterPath()
-    pen_down = False
-    for x, y, ok in zip(x_of(bpm_t), y_of(bpm), np.isfinite(bpm)):
-        if not ok:
-            pen_down = False
-        elif pen_down:
-            path.lineTo(float(x), float(y))
-        else:
-            path.moveTo(float(x), float(y))
-            pen_down = True
+    def curve(times, values) -> QtGui.QPainterPath:
+        path = QtGui.QPainterPath()
+        pen_down = False
+        for x, y, ok in zip(x_of(times), y_of(values), np.isfinite(values)):
+            if not ok:
+                pen_down = False
+            elif pen_down:
+                path.lineTo(float(x), float(y))
+            else:
+                path.moveTo(float(x), float(y))
+                pen_down = True
+        return path
+
+    if uncertain is not None:
+        ut, ub = (np.asarray(v, dtype=np.float64) for v in uncertain)
+        inside = (ut >= t0) & (ut <= t1)
+        p.setPen(QtGui.QPen(qcolor(theme.CHART_BPM, 150), 1.4, QtCore.Qt.PenStyle.DashLine))
+        p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        p.drawPath(curve(ut[inside], ub[inside]))
     pen = QtGui.QPen(qcolor(theme.CHART_BPM), 2.6)
     pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
     pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
     p.setPen(pen)
     p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-    p.drawPath(path)
+    p.drawPath(curve(bpm_t, bpm))
     p.restore()
 
     # Min and max, each with a leader line to its label.
+    if uncertain is not None and inside.sum() == len(bpm):
+        bpm = reported_bpm(bpm, ub[inside])
     finite = np.isfinite(bpm)
     if finite.any():
         idx = np.nonzero(finite)[0]

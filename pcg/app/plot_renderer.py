@@ -11,6 +11,7 @@ from PySide6 import QtCore
 from pcg import analysis as A
 from pcg import annotation as an
 from pcg.clock import clock_text
+from pcg.export import reported_bpm_series
 from pcg.present import KIND_LINE, KIND_POINTS, ROLE_ENVELOPE, ROLE_NOISE, ROLE_S1, ROLE_S2, Trace
 
 from . import theme
@@ -370,7 +371,7 @@ class PlotRenderer:
             return self.ann_bpm[0], self.ann_bpm[2], theme.ANNOTATION, "  annotation"
         t, line = analysis.trace(BPM_TRACE), lane.items.get(BPM_TRACE)
         if t is not None and line is not None and line.isVisible():
-            return t.times(), t.y, theme.METRIC, ""
+            return (*reported_bpm_series(analysis), theme.METRIC, "")
         return None
 
     def update_bpm_extremes(self, analysis: A.Analysis, *, on_jump: Callable[[float], None]) -> None:

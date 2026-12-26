@@ -385,3 +385,16 @@ def test_age_eighteen_preview_shows_selected_fitness_predictions(editor):
         text = panel.results.toPlainText()
         assert "Estimated BPM" in text and "Estimated drop" in text
         assert "60 s" in text and "300 s" in text
+
+
+def test_recovery_continues_through_uncertain_bpm(editor):
+    ws = editor.ws
+    t = np.arange(0, 701, 0.5)
+    y, doubtful = 180 - 0.05 * t, (t > 30) & (t < 40)
+    traces = {
+        "BPM": Trace("BPM", "Result", "bpm", "line", t, np.where(doubtful, np.nan, y)),
+        "Uncertain BPM": Trace("Uncertain BPM", "Result", "bpm", "line", t, np.where(doubtful, y, np.nan)),
+    }
+    ws.analysis = SimpleNamespace(trace=traces.get, duration_sec=700)
+    np.testing.assert_allclose(ws._recovery_source()[1], y)
+    assert np.isnan(ws._bpm_extreme_source()[1]).any()  # the high and low marks leave it out

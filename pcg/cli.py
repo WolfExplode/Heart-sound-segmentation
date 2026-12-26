@@ -19,7 +19,7 @@ import sys
 from typing import List, Optional
 
 from pcg import analysis, annotation, audio, batch, context, export, query
-from pcg.export import summary_text, write_bpm_csv
+from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv
 
 
 def _utf8_stdio() -> None:
@@ -193,7 +193,9 @@ def cmd_export(args) -> int:
         env = a.trace("Algorithm envelope")
         if env is None:
             raise SystemExit("the Analysis has no envelope")
-        if not render_bpm_chart(t, b, env.t0, env.dt, env.y, 0.0, a.duration_sec).save(args.chart):
+        uncertain = None if args.source == "annotation" else uncertain_bpm_series(a)
+        chart = render_bpm_chart(t, b, env.t0, env.dt, env.y, 0.0, a.duration_sec, uncertain=uncertain)
+        if not chart.save(args.chart):
             raise SystemExit(f"could not write {args.chart}")
         print(f"wrote {args.chart}")
     return 0

@@ -104,6 +104,10 @@ class MetricsConfig:
 
     output_smoothing_window_sec: float = 3.0
     bpm_max_gap_sec: float = 4.0  # BPM is left blank across longer stretches without usable beats
+    # Below this mean FrameNet certainty over the surrounding beats, BPM is reported as uncertain
+    bpm_min_support: float = 0.85
+    bpm_support_window_beats: int = 7
+    bpm_support_margin_sec: float = 1.5
     instant_bpm_outlier_window_sec: float = 8.0
     instant_bpm_outlier_mad_k: float = 8.0
     recovery_phase_duration_sec: float = 120.0

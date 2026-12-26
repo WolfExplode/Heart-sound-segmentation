@@ -190,6 +190,79 @@ def _blank_gaps(t_grid: np.ndarray, bpm: np.ndarray, t_known: np.ndarray, max_ga
     return np.where(on_beat | (distance <= max_gap_sec), bpm, np.nan)
 
 
+@dataclass(frozen=True)
+class BpmCurve:
+    """Smoothed BPM on the standard time grid, and at the beats it was built from."""
+
+    grid: np.ndarray
+    bpm: np.ndarray  # NaN across stretches without beats
+    beat_times: np.ndarray
+    beat_bpm: np.ndarray
+
+
+def smooth_bpm(
+    bpm_times: np.ndarray, instant_bpm: np.ndarray, duration_sec: float, cfg: MetricsConfig = MetricsConfig(),
+    *, apply_mad_filter: bool = True,
+) -> BpmCurve:
+    """Turn beat-to-beat BPM into the curve the app draws: drop outliers, smooth, and blank long gaps."""
+    t_use, b_use = bpm_times, instant_bpm
+    if apply_mad_filter and len(bpm_times) >= 2:
+        tf, bf = filter_instant_bpm_mad(bpm_times, instant_bpm, cfg)
+        if len(tf) > 0:
+            t_use, b_use = tf, bf
+    if not len(t_use):
+        empty = np.empty(0, dtype=np.float64)
+        return BpmCurve(empty, empty, empty, empty)
+    at_beats = gaussian_kernel_smooth(t_use, t_use, b_use, max(0.05, cfg.output_smoothing_window_sec / 3.0))
+    grid = dense_time_grid(duration_sec, STANDARD_DT_SEC)
+    bpm = rasterize_linear(t_use, at_beats, grid, fallback=float(at_beats[0]))
+    return BpmCurve(grid, _blank_gaps(grid, bpm, t_use, cfg.bpm_max_gap_sec), t_use, at_beats)
+
+
+def beat_support(
+    s1_peaks: np.ndarray, sample_rate: int, state_probs: np.ndarray, frame_rate: float,
+    cfg: MetricsConfig = MetricsConfig(),
+) -> np.ndarray:
+    """How sure FrameNet is of its states around each S1-S1 interval, from 0.25 to 1.
+
+    A missed or extra beat usually comes with hesitation nearby, so each interval gets the mean
+    over its neighbours too.
+    """
+    if len(s1_peaks) < 2 or len(state_probs) == 0:
+        return np.empty(0, dtype=np.float64)
+    total = np.r_[0.0, np.cumsum(np.max(state_probs, axis=1), dtype=np.float64)]
+    edges = np.minimum((np.asarray(s1_peaks) * (frame_rate / sample_rate)).astype(np.int64), len(state_probs) - 1)
+    start, end = edges[:-1], np.maximum(edges[1:], edges[:-1] + 1)
+    each = np.r_[0.0, np.cumsum((total[end] - total[start]) / (end - start))]
+    half = cfg.bpm_support_window_beats // 2
+    i = np.arange(len(start))
+    lo, hi = np.maximum(0, i - half), np.minimum(len(i), i + half + 1)
+    return (each[hi] - each[lo]) / (hi - lo)
+
+
+def _doubtful(times: np.ndarray, peak_times: np.ndarray, support: Optional[np.ndarray], cfg: MetricsConfig) -> np.ndarray:
+    """Which *times* fall where the beats are too doubtful to report a BPM from."""
+    if support is None or len(support) != len(peak_times) - 1:
+        return np.zeros(len(times), dtype=bool)
+    low = support < cfg.bpm_min_support
+    # Smoothing carries the doubtful beats' BPM into the curve around them.
+    margin = cfg.bpm_support_margin_sec
+    count = np.r_[0, np.cumsum(low)]
+    first = np.searchsorted(peak_times[1:], np.asarray(times) - margin)
+    last = np.searchsorted(peak_times[:-1], np.asarray(times) + margin, side="right")
+    return count[np.maximum(first, last)] > count[first]
+
+
+def reported_bpm(certain: np.ndarray, uncertain: Optional[np.ndarray]) -> np.ndarray:
+    """The curve that figures such as the highest BPM come from.
+
+    That is the certain part, unless it is the smaller part: a few leftover seconds do not describe a recording.
+    """
+    if uncertain is None or np.isfinite(certain).sum() >= np.isfinite(uncertain).sum():
+        return certain
+    return np.where(np.isfinite(certain), certain, uncertain)
+
+
 def find_recovery_window(
     times: np.ndarray, bpm_values: np.ndarray, cfg: MetricsConfig = MetricsConfig(),
 ) -> Tuple[Optional[float], Optional[float]]:
@@ -232,11 +305,14 @@ def calculate_metrics(
     cfg: MetricsConfig = MetricsConfig(),
     *,
     apply_mad_filter: bool = True,
+    support: Optional[np.ndarray] = None,
 ) -> Optional[MetricsResult]:
     """Compute unified BPM raster, recovery window, and HRV from final S1 beats.
 
     The BPM raster is NaN across stretches without beats, so nothing downstream can mistake a
-    line drawn over missing data for a measurement.
+    line drawn over missing data for a measurement. With *support* (see ``beat_support``), doubtful
+    stretches move to ``uncertain_bpm`` and, unless they are most of the curve, do not count towards the
+    BPM summary or the peak.
     """
     peaks = np.asarray(s1_peaks, dtype=np.int64)
     if len(peaks) < 2 or sample_rate <= 0:
@@ -251,25 +327,18 @@ def calculate_metrics(
     instant_bpm = 60.0 / diffs[valid]
     bpm_times_raw = peak_times[1:][valid]
 
-    t_use, b_use = bpm_times_raw, instant_bpm
-    if apply_mad_filter and len(bpm_times_raw) >= 2:
-        tf, bf = filter_instant_bpm_mad(bpm_times_raw, instant_bpm, cfg)
-        if len(tf) > 0:
-            t_use, b_use = tf, bf
-
-    sigma = max(0.05, cfg.output_smoothing_window_sec / 3.0)
-    smoothed_at_beats = gaussian_kernel_smooth(t_use, t_use, b_use, sigma) if len(t_use) else np.empty(0)
-
     dur = float(duration_sec) if (duration_sec and duration_sec > 0) else float(peak_times[-1])
-    if len(t_use) and len(smoothed_at_beats):
-        t_grid = dense_time_grid(dur, STANDARD_DT_SEC)
-        smoothed_bpm = rasterize_linear(t_use, smoothed_at_beats, t_grid, fallback=float(smoothed_at_beats[0]))
-        smoothed_bpm = _blank_gaps(t_grid, smoothed_bpm, t_use, cfg.bpm_max_gap_sec)
-    else:
-        t_grid = np.empty(0, dtype=np.float64)
-        smoothed_bpm = np.empty(0, dtype=np.float64)
+    curve = smooth_bpm(bpm_times_raw, instant_bpm, dur, cfg, apply_mad_filter=apply_mad_filter)
+    t_grid, smoothed_bpm = curve.grid, curve.bpm
+    doubtful = _doubtful(t_grid, peak_times, support, cfg)
+    uncertain_bpm = np.where(doubtful, smoothed_bpm, np.nan)
+    smoothed_bpm = np.where(doubtful, np.nan, smoothed_bpm)
+    reported = reported_bpm(smoothed_bpm, uncertain_bpm)
+    trusted_at_beats = curve.beat_bpm
+    if reported is smoothed_bpm:
+        trusted_at_beats = trusted_at_beats[~_doubtful(curve.beat_times, peak_times, support, cfg)]
 
-    peak_t, rec_end = find_recovery_window(t_grid, smoothed_bpm, cfg)
+    peak_t, rec_end = find_recovery_window(t_grid, reported, cfg)
 
     whrv = calculate_windowed_hrv(peaks, sample_rate, cfg)
     gfreq = (
@@ -278,10 +347,10 @@ def calculate_metrics(
     )
 
     hrv_summary: Dict[str, Any] = {}
-    if len(smoothed_at_beats):
-        hrv_summary["avg_bpm"] = float(np.mean(smoothed_at_beats))
-        hrv_summary["min_bpm"] = float(np.min(smoothed_at_beats))
-        hrv_summary["max_bpm"] = float(np.max(smoothed_at_beats))
+    if len(trusted_at_beats):
+        hrv_summary["avg_bpm"] = float(np.mean(trusted_at_beats))
+        hrv_summary["min_bpm"] = float(np.min(trusted_at_beats))
+        hrv_summary["max_bpm"] = float(np.max(trusted_at_beats))
         hrv_summary["valid_interval_pct"] = 100.0 * float(np.mean(_rr_series(peaks, sample_rate, cfg).valid))
     if not whrv.empty:
         hrv_summary["avg_rmssdc"] = _nanmean(whrv.rmssdc)
@@ -298,10 +367,11 @@ def calculate_metrics(
         instant_bpm_raw=instant_bpm,
         bpm_times=t_grid,
         smoothed_bpm=smoothed_bpm,
-        bpm_summary=bpm_summary(smoothed_bpm),
+        bpm_summary=bpm_summary(reported),
         windowed_hrv=whrv,
         hrv_global_freq=gfreq,
         hrv_summary=hrv_summary,
         peak_bpm_time_sec=peak_t,
         recovery_end_time_sec=rec_end,
+        uncertain_bpm=uncertain_bpm,
     )
