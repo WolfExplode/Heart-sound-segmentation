@@ -126,7 +126,8 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
 - **Uncertain BPM is dashed.** Where the detector doubts its beats, usually because of handling noise or knocks, the
   curve is dashed and does not count towards the maximum, minimum, mean, CSV or `query` results. Recovery lines still
   use it, so that a brief doubtful stretch does not end them. If more than half of the curve is doubtful, all of
-  it counts, and `query` says so. A solid line can still be wrong.
+  it counts, and `query` says so. Dashed BPM is a best guess: the middle one of the beats, their trend and the tempo
+  at which the S1 probability repeats. A solid line can still be wrong.
 - **HRV** uses only intervals that fit the local rhythm. Windows with
   under 80% usable intervals are blank, and LF/HF needs two minutes of clean data. S1 timing error
   still inflates beat-to-beat measures such as RMSSD in noisy recordings.
@@ -195,6 +196,7 @@ pcg/
     beats.py                Beats and the state timeline from the decoded cycles; checks each S2 is audible
     cycle_path.py           The decoder: best chain of cardiac cycles with a gradually changing tempo
     metrics.py              Single-clock BPM belief (blank across gaps), recovery window, HRV
+    rebuild.py              A better guess at the BPM where the beats are doubtful
     defects.py              Structural invariant checks & the warning for implausible BPM or unsure labels
     pipeline.py             Composable stage runner (Pipeline, run_analysis, EngineResult)
   present/                  Headless presentation layer (never imported by engine)

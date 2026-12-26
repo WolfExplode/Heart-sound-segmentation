@@ -154,3 +154,17 @@ def test_a_mostly_doubtful_curve_is_marked_but_still_gives_figures():
     m = calculate_metrics(peaks, SR, duration, support=beat_support(peaks, SR, probs, 100))
     assert m.uncertain_fraction > 0.8 and np.isfinite(m.smoothed_bpm).any()
     assert m.bpm_summary["max_bpm"] == pytest.approx(np.nanmax(m.full_bpm))
+
+
+def test_doubtful_bpm_is_rebuilt_from_the_sound():
+    """Extra beats double the curve for 4 s, but FrameNet's S1 probability keeps repeating at 100 BPM."""
+    peaks, probs, duration = _with_doubt(200, 50.0, 54.0)
+    t = np.arange(len(probs)) / 100
+    probs[:, 0] = np.exp(-(((t - 1.0 + 0.3) % 0.6 - 0.3) / 0.03) ** 2)
+    support = np.where((peaks[1:] > 47 * SR) & (peaks[1:] < 57 * SR), 0.5, 0.95)
+    before = calculate_metrics(peaks, SR, duration, support=support)
+    after = calculate_metrics(peaks, SR, duration, support=support, s1_prob=probs[:, 0])
+    middle = np.searchsorted(before.bpm_times, 52.0)
+    assert before.full_bpm[middle] > 150 and after.full_bpm[middle] == pytest.approx(100, abs=3)
+    np.testing.assert_array_equal(before.smoothed_bpm, after.smoothed_bpm)  # only the doubtful part changes
+    assert np.nanmax(np.abs(np.diff(after.full_bpm))) < 6  # and it joins up

@@ -20,6 +20,7 @@ from .math_utils import (
     median_mad_mask_windowed,
     rasterize_linear,
 )
+from .rebuild import rebuild_doubtful
 from .types import MetricsResult, WindowedHrv
 
 _VLF_HZ = (0.003, 0.04)
@@ -306,13 +307,15 @@ def calculate_metrics(
     *,
     apply_mad_filter: bool = True,
     support: Optional[np.ndarray] = None,
+    s1_prob: Optional[np.ndarray] = None,
+    frame_rate: float = 100.0,
 ) -> Optional[MetricsResult]:
     """Compute unified BPM raster, recovery window, and HRV from final S1 beats.
 
     The BPM raster is NaN across stretches without beats, so nothing downstream can mistake a
     line drawn over missing data for a measurement. With *support* (see ``beat_support``), doubtful
     stretches move to ``uncertain_bpm`` and, unless they are most of the curve, do not count towards the
-    BPM summary or the peak.
+    BPM summary or the peak. With FrameNet's *s1_prob* too, they are estimated afresh (see ``rebuild``).
     """
     peaks = np.asarray(s1_peaks, dtype=np.int64)
     if len(peaks) < 2 or sample_rate <= 0:
@@ -331,6 +334,9 @@ def calculate_metrics(
     curve = smooth_bpm(bpm_times_raw, instant_bpm, dur, cfg, apply_mad_filter=apply_mad_filter)
     t_grid, smoothed_bpm = curve.grid, curve.bpm
     doubtful = _doubtful(t_grid, peak_times, support, cfg)
+    if s1_prob is not None:
+        smoothed_bpm = rebuild_doubtful(
+            t_grid, smoothed_bpm, doubtful, bpm_times_raw, instant_bpm, s1_prob, frame_rate, cfg.bpm_support_margin_sec)
     uncertain_bpm = np.where(doubtful, smoothed_bpm, np.nan)
     smoothed_bpm = np.where(doubtful, np.nan, smoothed_bpm)
     reported = reported_bpm(smoothed_bpm, uncertain_bpm)

@@ -132,7 +132,8 @@ class Pipeline:
             support = beat_support(
                 detection.s1_peaks, signal.sample_rate, detection.state_probs, signal.frame_rate, cfg.metrics)
             metrics = calculate_metrics(
-                detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics, support=support)
+                detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics, support=support,
+                s1_prob=detection.state_probs[:, 0], frame_rate=signal.frame_rate)
             quality = check_bpm_plausibility(
                 metrics.bpm_times_raw if metrics is not None else np.empty(0),
                 metrics.instant_bpm_raw if metrics is not None else np.empty(0),
