@@ -81,6 +81,8 @@ def rename_with_bpm(path: os.PathLike | str, bpm: Optional[Dict]) -> Tuple[Optio
     if not bpm:
         return None, "no BPM result"
     src = Path(path)
+    if audio.is_wfdb(src):
+        return None, "a WFDB header must keep its name"
     dst = renamed_with_bpm(src, bpm)
     if len(dst.name) > _MAX_BASENAME_LEN or len(str(dst.resolve())) > _MAX_FULL_PATH_LEN:
         return None, "the new name would be too long"

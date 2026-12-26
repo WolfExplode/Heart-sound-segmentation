@@ -2,6 +2,7 @@
 
     analyze  PATHS...                          run the engine, store Analyses in the library
     reanalyze-range RECORDING --from S --to S  rerun a selection, return labels as JSON
+    query    PATHS...                          heart rate per Recording as JSON or CSV, for agents
     inspect  RECORDING --from S --to S         text dump of a window
     export   RECORDING ...                     BPM CSV / chart / summary
     rename   PATHS...                          write each recording's BPM into its filename
@@ -13,10 +14,11 @@ import argparse
 import json
 import logging
 from pathlib import Path
+import re
 import sys
 from typing import List, Optional
 
-from pcg import analysis, annotation, audio, batch, context, export
+from pcg import analysis, annotation, audio, batch, context, export, query
 from pcg.export import summary_text, write_bpm_csv
 
 
@@ -78,6 +80,44 @@ def cmd_analyze(args) -> int:
 
     batch.run(jobs, settings, lib, on_progress=on_progress, on_done=on_done)
     return 1 if failed else 0
+
+
+def cmd_query(args) -> int:
+    """Results go to stdout and everything else to stderr, so stdout always parses."""
+    if args.top is not None and args.top < 1:
+        print("error: --top must be at least 1", file=sys.stderr)
+        return 2
+    # Written so that NaN fails too
+    if not args.t_from >= 0 or (args.t_to is not None and not args.t_to > args.t_from):
+        print("error: --from must be 0 or more, and --to must be later than --from", file=sys.stderr)
+        return 2
+    if args.paths == ["-"] and hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8-sig")
+    names = [x.strip() for x in sys.stdin if x.strip()] if args.paths == ["-"] else args.paths
+    missing = [p for p in names if not Path(p).exists()]
+    if missing:
+        print(f"error: no such file or folder: {', '.join(missing)}", file=sys.stderr)
+        return 2
+    try:
+        paths = query.select(names, args.match or ())
+    except re.error as exc:
+        print(f"error: --match is not a valid regular expression: {exc}", file=sys.stderr)
+        return 2
+    if not paths:
+        print("warning: no recordings selected", file=sys.stderr)
+    done = 0
+
+    def on_done(r: batch.JobResult) -> None:
+        nonlocal done
+        done += 1
+        print(f"analyzed {done}: {Path(r.path).name}{'' if r.ok else ' FAILED'}", file=sys.stderr, flush=True)
+
+    records = query.query(
+        paths, _library(args), source=args.source, start=args.t_from, end=args.t_to,
+        analyze=args.analyze, jobs=args.jobs, on_done=on_done,
+    )
+    query.write(query.document(records, (args.t_from, args.t_to), args.top), args.format, sys.stdout)
+    return 1 if any(r["status"] == "error" for r in records) else 0
 
 
 def cmd_inspect(args) -> int:
@@ -178,7 +218,7 @@ def cmd_app(args) -> int:
     return app_main(list(args.paths), library=args.library, analyze=args.analyze)
 
 
-COMMANDS = ("analyze", "reanalyze-range", "inspect", "export", "rename", "app")
+COMMANDS = ("analyze", "reanalyze-range", "query", "inspect", "export", "rename", "app")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -207,6 +247,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--context", type=float, default=15.0)
     p.add_argument("--progress-json", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_reanalyze_range)
+
+    p = sub.add_parser(
+        "query", help="heart rate per recording as JSON or CSV",
+        description="Print the highest, lowest and mean heart rate of each recording. Uses the Annotation beside a "
+        "recording if there is one, otherwise its saved Analysis. Exit code: 0 done, 1 some recordings have status "
+        "'error' (the others are still printed), 2 bad arguments.",
+    )
+    p.add_argument("paths", nargs="+", help="recordings or folders (searched recursively); '-' reads them from stdin")
+    p.add_argument("--match", metavar="REGEX", action="append",
+                   help="only recordings whose name or subfolder matches, ignoring case; repeat it to accept any of "
+                   "several, e.g. --match exerci --match workout")
+    p.add_argument("--analyze", action="store_true",
+                   help="first run the engine on recordings without a result or with an outdated Analysis")
+    p.add_argument("-j", "--jobs", type=int, default=1, help="recordings to process at once")
+    p.add_argument("--source", choices=query.SOURCES, default="auto")
+    p.add_argument("--from", dest="t_from", type=float, default=0.0, metavar="SEC")
+    p.add_argument("--to", dest="t_to", type=float, default=None, metavar="SEC")
+    p.add_argument("--top", type=int, metavar="N", help="only the N recordings with the highest max_bpm, highest first")
+    p.add_argument("--format", choices=("json", "csv"), default="json")
+    p.set_defaults(func=cmd_query)
 
     p = sub.add_parser("inspect", help="text dump of a time window")
     p.add_argument("recording")
@@ -242,6 +302,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     head = argv[:2] if argv[:1] == ["--library"] else []
     rest = argv[len(head) :]
     if not rest or (rest[0] not in COMMANDS and rest[0] not in ("-h", "--help")):
+        if rest and not rest[0].startswith("-") and not Path(rest[0]).exists():
+            # A mistyped command must not open a window, which would leave a script waiting.
+            build_parser().error(f"{rest[0]!r} is neither a command ({', '.join(COMMANDS)}) nor a file")
         argv = head + ["app"] + rest
     args = build_parser().parse_args(argv)
     logging.basicConfig(

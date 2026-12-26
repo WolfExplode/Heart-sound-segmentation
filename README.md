@@ -80,6 +80,43 @@ with the [Blender graphing project](https://github.com/WolfExplode/bpm_analysis/
 [tools/DOpus_bpm_analysis.js](tools/DOpus_bpm_analysis.js) is a Directory Opus button that opens the
 selected files in the app.
 
+## For agents and scripts
+
+`query` prints one record per recording, as JSON (default) or CSV (`--format csv`). For example, the ten
+highest heart rates among exercise recordings:
+
+```powershell
+python -m pcg query inputs/ --match exerci --match exertion --match workout --analyze -j 8 --top 10
+```
+
+- **Selection:** folders are searched recursively. `--match` is a case-insensitive regular expression tested
+  against the filename and subfolders; repeat it to accept any of several (a `|` breaks under pyenv's
+  `python.bat`). Pass `-` as the only path to read paths from stdin, one per line. The tool knows nothing about
+  a recording except its name, so labels kept in a dataset's spreadsheet must be turned into paths first.
+- **Running the engine:** by default `query` only reads existing results, and a recording without one has status
+  `not_analyzed`. `--analyze` first runs those and replaces outdated Analyses. Each Analysis is stored in the library.
+- **Window:** `--from SEC --to SEC` limits the statistics to part of each recording, for example the exercise
+  before a recovery. `max_bpm_time_sec` says when the highest value occurred.
+- **Output:** results go to stdout, progress and errors to stderr. Exit code 0 is success, 1 means some
+  recordings have status `error` (the rest are still printed), and 2 means bad arguments.
+  Selecting no recordings is not an error, but prints a warning.
+
+The JSON document is `{schema_version, window, counts, recordings}`. `counts` covers every selected recording,
+even with `--top`. Each recording has all of these keys, `null` when unknown:
+
+| Key | Meaning |
+|---|---|
+| `path`, `fingerprint`, `duration_sec` | the file, its audio identity and its length |
+| `status` | `ok`, `no_bpm`, `not_analyzed` or `error` (explained in `error`) |
+| `source` | `annotation` (labels saved by a person, used when present) or `analysis` (engine output). Force one with `--source` |
+| `max_bpm`, `min_bpm`, `mean_bpm`, `max_bpm_time_sec`, `min_bpm_time_sec` | from the BPM curve, smoothed over about 3 seconds |
+| `bpm_coverage` | fraction of the window with a known BPM |
+| `warnings` | reasons to doubt the numbers. An empty list is not proof that they are right |
+| `confidence`, `stale`, `channel` | Analysis only: detector confidence from 0 to 1, whether the engine has changed since, and the channel used |
+
+PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The signal must be named `PCG` or
+`Digital_Stethoscope` and stored as 16- or 32-bit samples.
+
 ## How far to trust the results
 
 - **S2 can be inaudible**, especially at high heart rates. Such a cycle is a *Lone S1*: its S2 state is
@@ -132,14 +169,15 @@ interpreter) by `tests/test_engine_boundary.py`.
 
 ```text
 pcg/
-  audio.py                  Single audio decoder (soundfile + ffmpeg, no pydub) & Recording fingerprint
+  audio.py                  Single audio decoder (soundfile + ffmpeg + WFDB, no pydub) & Recording fingerprint
   annotation.py             Canonical Annotation (.annotation.json) & pure span edits
   analysis.py               Library (.analysis.zip) persistence, code_fingerprint (.py + .npz), config codec
   batch.py                  Parallel batch runner & BPM filename tags
-  cli.py                    python -m pcg analyze | reanalyze-range | inspect | export | rename | app
+  cli.py                    python -m pcg analyze | query | reanalyze-range | inspect | export | rename | app
   clock.py                  hh:mm:ss.xxx time formatting
   context.py                Plain-text window dump for inspection
   export.py                 Non-GUI BPM CSV & text summary export
+  query.py                  Heart rate per Recording as JSON or CSV, for agents and scripts
   reanalysis.py             Selected-range reanalysis on in-memory AudioSignal
   recording_metadata.py     Per-recording person/recovery metadata sidecars
   recovery_reference.py     Seated HR recovery reference approximation

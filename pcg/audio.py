@@ -27,6 +27,10 @@ from pcg.engine.types import AudioSignal
 
 AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aiff", ".aif", ".mp4", ".mkv", ".mov")
 
+WFDB_EXTENSION = ".hea"
+WFDB_HEART_SOUND_NAMES = ("pcg", "digital_stethoscope")
+_WFDB_DTYPES = {"16": "<i2", "32": "<i4"}
+
 CHANNEL_MIXED = "mixed"
 CHANNEL_LEFT = "left"
 CHANNEL_RIGHT = "right"
@@ -73,7 +77,51 @@ class Audio:
 
 
 def is_audio_file(path: os.PathLike | str) -> bool:
-    return Path(path).suffix.lower() in AUDIO_EXTENSIONS
+    p = Path(path)
+    return p.suffix.lower() in AUDIO_EXTENSIONS or (is_wfdb(p) and _wfdb_layout(p) is not None)
+
+
+def is_wfdb(path: os.PathLike | str) -> bool:
+    return Path(path).suffix.lower() == WFDB_EXTENSION
+
+
+def _wfdb_layout(header: Path) -> Optional[Tuple[Path, str, int, int, int]]:
+    """``(data file, dtype, channels, heart sound channel, sample rate)``, or None if there is no readable one."""
+    try:
+        text = header.read_text(encoding="utf-8", errors="replace")
+        lines = [x.split() for x in text.splitlines() if x.strip() and not x.startswith("#")]
+        channels, rate = int(lines[0][1]), int(float(lines[0][2].split("/")[0]))
+        signals = lines[1 : channels + 1]
+        names = [x[-1].lower() for x in signals]
+        column = next((names.index(n) for n in WFDB_HEART_SOUND_NAMES if n in names), None)
+        if column is None or rate <= 0 or len(signals) != channels or len({(x[0], x[1]) for x in signals}) != 1:
+            return None
+        dtype = _WFDB_DTYPES.get(signals[0][1])
+        data = header.with_name(Path(signals[0][0]).name)  # never outside the header's folder
+        return (data, dtype, channels, column, rate) if dtype and data.is_file() else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _read_wfdb(header: Path) -> Tuple[np.ndarray, int]:
+    """The heart sound of a WFDB record as stored integers, shaped ``(frames, 1)``."""
+    layout = _wfdb_layout(header)
+    if layout is None:
+        raise AudioError(f"{header.name}: no 16- or 32-bit heart sound signal")
+    data, dtype, channels, column, rate = layout
+    raw = np.memmap(data, dtype=dtype, mode="r")
+    return np.array(raw[: len(raw) // channels * channels].reshape(-1, channels)[:, [column]]), rate
+
+
+def _wfdb_audio(header: Path) -> Audio:
+    raw, rate = _read_wfdb(header)
+    x = raw.astype(np.float64)
+    missing = raw == np.iinfo(raw.dtype).min  # WFDB's marker for a lost sample
+    if missing.all():
+        raise AudioError(f"{header.name}: the heart sound signal is empty")
+    x -= np.median(x[~missing])  # often stored with a large offset
+    x[missing] = 0.0
+    return Audio((x / max(1.0, float(np.abs(x).max()))).astype(np.float32), rate)
 
 
 def _subprocess_flags() -> int:
@@ -123,6 +171,9 @@ def _soundfile_dtype(info) -> str:
 
 def _decoded_blocks(path: Path) -> Tuple[int, int, Iterator[np.ndarray]]:
     """Return ``(sample_rate, channels, native-dtype blocks)`` for canonical fingerprinting."""
+    if is_wfdb(path):
+        raw, rate = _read_wfdb(path)
+        return rate, 1, iter([raw])
     try:
         info = sf.info(str(path))
         dtype = _soundfile_dtype(info)
@@ -205,6 +256,8 @@ class FingerprintCache:
 def load(path: os.PathLike | str) -> Audio:
     """Decode an entire recording to float32 ``(frames, channels)``."""
     p = Path(path)
+    if is_wfdb(p):
+        return _wfdb_audio(p)
     try:
         data, sr = sf.read(str(p), dtype="float32", always_2d=True)
         return Audio(np.ascontiguousarray(data, dtype=np.float32), int(round(float(sr))))
