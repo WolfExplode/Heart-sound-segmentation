@@ -20,6 +20,7 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXP
     os.environ.setdefault(_v, "1")
 
 from benchmarking import ephnogram, senssmarttech  # noqa: E402
+from benchmarking.curve import compare_curves, summarize  # noqa: E402
 from benchmarking.datasets import (  # noqa: E402
     CIRCOR_TRAINING,
     EPHNOGRAM_ROOT,
@@ -89,6 +90,7 @@ def _eval_manual_one(task: Tuple[str, str, bool, bool]) -> Optional[Dict[str, An
     gt_s1 = [s.center for s in ann.spans if s.kind == annotation.S1]
     gt_s2 = [s.center for s in ann.spans if s.kind == annotation.S2]
     scored_windows = [(s - 0.05, e + 0.05) for s, e, st in derived if st != "noisy"]
+    curve_windows = labeled_windows([x for x in derived if x[2] != "noisy"])
 
     cfg = _CFG or EngineConfig()
     sig = audio.load_signal(wav_path)
@@ -97,6 +99,7 @@ def _eval_manual_one(task: Tuple[str, str, bool, bool]) -> Optional[Dict[str, An
         return {
             "file": wav_path.name, "held_out": is_held_out, "unseen_source": is_unseen_source, "failed": True,
             "defects": {}, **_failed_counts({"s1": gt_s1, "s2": gt_s2}),
+            "curve": compare_curves(gt_s1, curve_windows, sig.duration_sec, res.metrics, cfg),
         }
 
     p_s1 = filter_to_windows(res.timeline.sound_centers_sec("S1").tolist(), scored_windows)
@@ -118,6 +121,7 @@ def _eval_manual_one(task: Tuple[str, str, bool, bool]) -> Optional[Dict[str, An
         "flagged": res.quality.failed,
         "bpm_errors": bpm_errors(gt_s1, p_s1),
         "swapped": swapped_windows(gt_s1, p_s1, p_s2),
+        "curve": compare_curves(gt_s1, curve_windows, sig.duration_sec, res.metrics, cfg),
         "defects": defects,
     }
 
@@ -132,8 +136,9 @@ def _eval_states_one(task: Tuple[str, str, str]) -> Optional[Dict[str, Any]]:
     windows = labeled_windows(gt_spans)
     cfg = _CFG or EngineConfig()
     res = run_analysis(audio.load_signal(wav_s), cfg)
+    curve = compare_curves(gt_s1, windows, res.duration_sec, res.metrics, cfg)
     if not res.ok or res.timeline is None:
-        return {"file": os.path.basename(wav_s), "group": group, "failed": True,
+        return {"file": os.path.basename(wav_s), "group": group, "failed": True, "curve": curve,
                 **_failed_counts({"s1": gt_s1, "s2": gt_s2})}
     p_s1 = filter_to_windows(res.timeline.sound_centers_sec("S1").tolist(), windows)
     p_s2 = filter_to_windows(res.timeline.sound_centers_sec("S2").tolist(), windows)
@@ -143,6 +148,7 @@ def _eval_states_one(task: Tuple[str, str, str]) -> Optional[Dict[str, Any]]:
         "failed": False,
         "s1": {str(k): v for k, v in score_file(gt_s1, p_s1, p_s2, DEFAULT_TOLERANCES_SEC).items()},
         "s2": {str(k): v for k, v in score_file(gt_s2, p_s2, p_s1, DEFAULT_TOLERANCES_SEC).items()},
+        "curve": curve,
         "flagged": res.quality.failed,
         "bpm_errors": bpm_errors(gt_s1, p_s1),
         "swapped": swapped_windows(gt_s1, p_s1, p_s2),
@@ -153,14 +159,17 @@ def _eval_pascal_one(task: Tuple[str, str, List[float]]) -> Optional[Dict[str, A
     group, wav_s, gt_s1 = task
     cfg = _CFG or EngineConfig()
     res = run_analysis(audio.load_signal(wav_s), cfg)
+    curve = compare_curves(gt_s1, [(min(gt_s1), max(gt_s1))] if gt_s1 else [], res.duration_sec, res.metrics, cfg)
     if not res.ok or res.timeline is None:
-        return {"file": os.path.basename(wav_s), "group": group, "failed": True, **_failed_counts({"s1": gt_s1})}
+        return {"file": os.path.basename(wav_s), "group": group, "failed": True, "curve": curve,
+                **_failed_counts({"s1": gt_s1})}
     p_s1 = res.timeline.sound_centers_sec("S1").tolist()
     p_s2 = res.timeline.sound_centers_sec("S2").tolist()
     return {
         "file": os.path.basename(wav_s),
         "group": group,
         "failed": False,
+        "curve": curve,
         "s1": {str(k): v for k, v in score_file(gt_s1, p_s1, p_s2, DEFAULT_TOLERANCES_SEC).items()},
         "flagged": res.quality.failed,
         "bpm_errors": bpm_errors(gt_s1, p_s1),
@@ -192,7 +201,9 @@ def _eval_against_ecg(
     tol = max(DEFAULT_TOLERANCES_SEC)
     windows = [(a + s1_delay_sec - tol, min(b + s1_delay_sec, gt_s1[-1]) + tol) for a, b in ref.windows]
     info["scored_sec"] = sum(b - a for a, b in ref.windows)
-    res = run_analysis(sig, _CFG or EngineConfig())
+    cfg = _CFG or EngineConfig()
+    res = run_analysis(sig, cfg)
+    info["curve"] = compare_curves(gt_s1, windows, sig.duration_sec, res.metrics, cfg)
     if not res.ok or res.timeline is None:
         return {**info, "failed": True, **_failed_counts({"s1": gt_s1}),
                 "by_rate": beats_by_rate(gt_s1, [], [], RATE_LIMITS)}
@@ -295,6 +306,7 @@ def _cohort(rows: List[Dict[str, Any]], *keys: str) -> Dict[str, Any]:
         "bpm": _bpm_accuracy(rows),
         "warnings": _warnings(rows),
         "swaps": _swaps(rows),
+        "curve": summarize(rows),
         **{k: _pool(rows, k) for k in keys},
     }
 
@@ -342,6 +354,15 @@ def print_table(results: Dict[str, Any], base: Optional[Dict[str, Any]] = None) 
             median = "none" if m["median_error"] is None else f"{m['median_error']:.2f}"
             print(f"  {title:44s}{m['windows']:9d}{median:>12s}"
                   f"{m['within_5bpm_pct']:9.1f}%{m['mean_file_within_5bpm_pct']:10.1f}%")
+    for part, heading in (("all", "BPM curve against the true curve"), ("solid", "The same, solid part only")):
+        print(f"\n  {heading:44s}{'files':>9s}{'shown':>9s}{'median file':>13s}{'file mean':>11s}{'all time':>10s}"
+              f"{'within 5':>10s}{'max off':>9s}")
+        for cohort, title in COHORT_TITLES.items():
+            curve = (results.get(cohort) or {}).get("curve") or {}
+            m = curve.get(part) or {}
+            if m.get("mean_error") is not None:
+                print(f"  {title:44s}{curve['files']:9d}{m['shown_pct']:8.1f}%{m['median_error']:13.2f}{m['mean_error']:11.2f}"
+                      f"{m['pooled_mean_error']:10.2f}{m['pooled_within_5bpm_pct']:9.1f}%{m['max_off_pct']:8.1f}%")
     print(f"\n  {'S1/S2 swaps (10 s windows)':44s}{'windows':>9s}{'swapped':>12s}{'files':>10s}")
     for cohort, title in COHORT_TITLES.items():
         if cohort in results:
@@ -409,7 +430,8 @@ def run_suite(
         results["physionet_2016"] = {
             **_cohort(rows, "s1", "s2"),
             "by_set": {
-                g: {k: _pool([r for r in rows if r["group"] == g], k)["0.1"]["f1"] for k in ("s1", "s2")}
+                g: {**{k: _pool([r for r in rows if r["group"] == g], k)["0.1"]["f1"] for k in ("s1", "s2")},
+                    "curve_error": (summarize([r for r in rows if r["group"] == g]).get("all") or {}).get("pooled_mean_error")}
                 for g in sorted({r["group"] for r in rows})
             },
         }

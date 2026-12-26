@@ -28,6 +28,21 @@ every recording equally. A failed analysis scores as every beat missed. Structur
 BPM a user reads rather than each label. The last table counts recordings with an S1 F1 below 80% and how
 many of them the plausibility gate warned about.
 
+**BPM curve** ([curve.py](curve.py)) compares the curve the app draws with the one it would draw if every beat were
+labelled right. Both get the same smoothing, so only wrong beats make a difference. Calling S2 an S1 for a while
+costs almost nothing as long as the rhythm holds.
+
+- *Median file* and *file mean* are average errors in BPM per recording; one short, bad recording can move the mean a lot.
+  *All time* weighs every second equally, so long recordings dominate it.
+- *Within 5* is the share of all time that is within 5 BPM. *Max off* is the share of recordings whose highest BPM is
+  wrong by more than 10.
+- The second table scores only the solid part of the curve, leaving out what the app dashes as uncertain. Compare it
+  together with *shown*: hiding more always makes it easier to be right.
+- `curve.deviations` in the output file lists every stretch that is off by more than 5 BPM, worst first: when, how
+  far, whether the BPM was doubled or halved, and how much of it the app had marked uncertain.
+- It cannot see mistakes that keep the rate, so read it beside F1, not instead of it. Labels shorter than a few seconds
+  give no curve and are left out.
+
 **S1/S2 swaps** are 10-second windows in which at least half the beats carry the opposite label.
 
 ## EPHNOGRAM and its ECG reference
