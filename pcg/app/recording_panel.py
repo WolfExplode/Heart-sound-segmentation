@@ -129,6 +129,17 @@ class RecordingPanel(QtWidgets.QScrollArea):
             self.save_status.setText(f"Metadata not saved: {exc}")
             self.save_status.show()
 
+    def trend_marks(self):
+        return recording_metadata.trend_marks(self.data)
+
+    def set_trend_marks(self, marks) -> bool:
+        """Save rises and falls marked by hand. False if this recording's metadata cannot be written."""
+        if self._load_error or not self.ws.fingerprint:
+            return False
+        recording_metadata.set_trend_marks(self.data, marks)
+        self._save()
+        return True
+
     def _save_person(self, *_):
         if self._loading or self._load_error or not self.ws.fingerprint:
             return

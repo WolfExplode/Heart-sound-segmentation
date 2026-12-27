@@ -2,13 +2,29 @@
 from __future__ import annotations
 
 import math
-from typing import Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from .physiology import CardiacIntervals
 
 STANDARD_DT_SEC = 0.05
+
+
+def piece_index(times: np.ndarray, cuts: Sequence[float]) -> np.ndarray:
+    """Which continuous piece of the recording each time is in; a cut starts the next piece."""
+    return np.searchsorted(np.asarray(cuts, dtype=np.float64), times, side="right")
+
+
+def spans_cut(times: np.ndarray, cuts: Sequence[float]) -> np.ndarray:
+    """Which of the intervals between consecutive *times* contain a cut."""
+    return np.diff(piece_index(times, cuts)) != 0
+
+
+def piece_slices(times: np.ndarray, cuts: Sequence[float]) -> List[slice]:
+    """The sorted *times* of each piece that has any."""
+    edges = np.r_[0, np.flatnonzero(spans_cut(times, cuts)) + 1, len(times)]
+    return [slice(int(a), int(b)) for a, b in zip(edges, edges[1:]) if b > a]
 
 
 def dense_time_grid(duration_sec: float, dt_sec: float = STANDARD_DT_SEC) -> np.ndarray:

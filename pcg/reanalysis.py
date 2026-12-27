@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
@@ -50,6 +50,7 @@ def run_range(
     channel: str = audio.CHANNEL_MIXED,
     context_sec: float = DEFAULT_CONTEXT_SEC,
     progress: Optional[Callable[[str], None]] = None,
+    cuts: Sequence[float] = (),
 ) -> RangeResult:
     if not np.isfinite([start, end, context_sec]).all() or not 0 <= start < end or context_sec < 0:
         raise ValueError("selection needs finite 0 <= start < end and nonnegative context")
@@ -67,7 +68,7 @@ def run_range(
     cfg = analysis.current_config()
     cfg = replace(cfg, signal=replace(cfg.signal, analysis_start_sec=0.0))
     sig = AudioSignal(raw_audio.channel(channel), raw_audio.sample_rate)
-    res = run_analysis(sig, cfg, progress_callback=progress)
+    res = run_analysis(sig, cfg, cuts=[t - offset for t in cuts], progress_callback=progress)
     sr = float(res.sample_rate)
     tl_spans = res.timeline.spans if res.timeline is not None else ()
     sounds = an.from_states(

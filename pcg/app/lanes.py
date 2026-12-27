@@ -84,6 +84,8 @@ class LaneViewBox(pg.ViewBox):
             y0 = self.mapSceneToView(ev.buttonDownScenePos()).y()
             if ev.modifiers() & QtCore.Qt.KeyboardModifier.ShiftModifier:
                 self._drag_mode, self._drag_ref = "region", x0
+            elif self.lane == "bpm" and self.ws.trend_editor.held is not None:
+                self._drag_mode, self._drag_ref = "trend", (self.ws.trend_editor.held, x0)
             elif self.lane == "signal" and (index := self.ws.gain_editor.hit(ev.buttonDownScenePos())) is not None:
                 self._drag_mode, self._drag_ref = "gain", index
             elif self.lane == "bpm" and (index := self.ws.recovery_editor.hit(ev.buttonDownScenePos())) is not None:
@@ -116,6 +118,9 @@ class LaneViewBox(pg.ViewBox):
         elif self._drag_mode == "paint":
             kind, start = self._drag_ref
             self.ws.preview_region(kind, (start, x), final=ev.isFinish())
+        elif self._drag_mode == "trend":
+            trend, start = self._drag_ref
+            self.ws.trend_editor.drag(trend, start, x, final=ev.isFinish())
         elif self._drag_mode == "resize":
             span, side = self._drag_ref
             a, b = (x, span.end) if side == "start" else (span.start, x)

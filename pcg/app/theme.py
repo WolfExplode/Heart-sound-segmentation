@@ -95,7 +95,10 @@ EXTRA_STAGE_COLORS = ("#d98bb5", "#8fb3e0", "#d4cf7a")
 
 # Semantic roles (set by the engine on a Trace) override the stage colour.
 ROLE_ANNOTATION = "annotation"  # workspace-only: series rebuilt from the Annotation
+ROLE_RMSSD, ROLE_SDNN = "rmssd", "sdnn"  # drawn over the heart rate
 ROLE_COLORS = {
+    ROLE_RMSSD: "#ff8fb0",
+    ROLE_SDNN: "#6ecbff",
     tr.ROLE_ENVELOPE: ENVELOPE,
     tr.ROLE_S1: S1,
     tr.ROLE_S2: S2,
@@ -120,6 +123,10 @@ UI_FONT = "Segoe UI"
 UI_SIZE = 9
 MONO_FONTS = ["Cascadia Mono", "Consolas", "Courier New"]
 
+TREND_COLORS = {"rising": "#e8862d", "falling": "#2f7fd1", "plateau": "#35a868"}  # shading behind the heart rate; level has none
+CUT_COLOR = "#f2d64b"  # where the recording is not continuous
+PEAK_COLOR = "#b694f6"  # the line between before and after the peak
+TREND_HAND_ALPHA = 85      # rises, falls and plateaus marked by hand
 BAND_ALPHA = 45          # debug windows drawn across a lane
 DIM_OPACITY = 0.15       # other traces while one legend entry is hovered
 
@@ -305,6 +312,7 @@ QPushButton:hover {{ background: {SURFACE_3}; color: {TEXT}; border-color: {BORD
 QPushButton:pressed {{ background: {LINE}; }}
 QPushButton:checked {{ background: {accent_tint}; color: {TEXT}; border-color: {accent_edge}; }}
 QPushButton:disabled {{ color: {TEXT_4}; border-color: {LINE}; }}
+QPushButton[tag="true"] {{ padding: 4px 7px; }}
 QPushButton[primary="true"] {{ background: {ACCENT}; color: {ON_ACCENT}; border-color: {ACCENT}; font-weight: 600;
                                padding: 4px 16px; }}
 QPushButton[primary="true"]:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}

@@ -6,14 +6,16 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from pcg import analysis as A
 from pcg import audio as pcg_audio, batch
+from pcg.annotation import cuts_for_recording
 
 from . import theme
+from .filename_tags import FilenameTags
 from .state import AnalyzeWorker, Settings
 from .widgets import PillDelegate
 
@@ -40,6 +42,8 @@ class Row:
 
 class RunScreen(QtWidgets.QWidget):
     open_requested = QtCore.Signal(str, str)  # recording path, analysis path ("" = latest)
+    rename_starting = QtCore.Signal(str)  # recording path; whoever has the file open must let go of it
+    rename_finished = QtCore.Signal(str, str)  # old path, path now (the same if the rename failed)
     analysis_finished = QtCore.Signal(str, list)  # successful Run-owned analysis: recording, analyses
     _status_ready = QtCore.Signal(str, str, str, object)  # path, result, stale, bpm
 
@@ -58,9 +62,13 @@ class RunScreen(QtWidgets.QWidget):
     def _build_ui(self) -> None:
         header = QtWidgets.QFrame()
         header.setObjectName("header")
-        bar = QtWidgets.QHBoxLayout(header)
-        bar.setContentsMargins(12, 6, 12, 6)
+        self._header = header
+        self._header_lines = QtWidgets.QVBoxLayout(header)
+        self._header_lines.setContentsMargins(12, 6, 12, 6)
+        self._header_lines.setSpacing(6)
+        self._bar = bar = QtWidgets.QHBoxLayout()
         bar.setSpacing(6)
+        self._header_lines.addLayout(bar)
         for text, fn in (("Add files…", self.add_files_dialog), ("Add folder…", self.add_folder_dialog),
                          ("Remove", self.remove_selected), ("Clear", self.clear)):
             bar.addWidget(QtWidgets.QPushButton(text, clicked=fn))
@@ -76,11 +84,16 @@ class RunScreen(QtWidgets.QWidget):
             bar.addWidget(lab)
             bar.addWidget(w)
             bar.addSpacing(6)
-        bar.addStretch(1)
+        self.tags = FilenameTags(self.settings)
+        self.tags.toggled.connect(self.toggle_tag)
+        self.tags.changed.connect(self._sync_tags)
         self.rename_btn = QtWidgets.QPushButton("Write BPM into filenames", clicked=self.rename_selected)
         self.stop_btn = QtWidgets.QPushButton("Stop", clicked=self.stop)
         self.run_btn = QtWidgets.QPushButton("Run", clicked=self.run)
         self.run_btn.setProperty("primary", True)
+        bar.addStretch(1)
+        self._tags_at = bar.count()
+        bar.addWidget(self.tags)
         bar.addWidget(self.rename_btn)
         bar.addWidget(_separator())
         for w in (self.stop_btn, self.run_btn):
@@ -104,6 +117,10 @@ class RunScreen(QtWidgets.QWidget):
         self.table.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.itemChanged.connect(self._item_changed)
+        self.table.selectionModel().selectionChanged.connect(self._sync_tags)
+
+        for w in (header, self.tags):
+            w.installEventFilter(self)  # to move the tags when they stop fitting
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -230,6 +247,7 @@ class RunScreen(QtWidgets.QWidget):
         self.table.blockSignals(False)
         if self._log_row not in self.rows:
             self._show_log(self.rows[0] if self.rows else None)
+        self._sync_tags()
 
     def _fill_row(self, i: int, r: Row) -> None:
         def cell(col, text, editable=False, tip=""):
@@ -283,8 +301,9 @@ class RunScreen(QtWidgets.QWidget):
                         self._status_ready.emit(p, "", "", None)
                         continue
                     a = A.load(found)
-                    reasons = A.stale_reasons(a, config, code)
-                    self._status_ready.emit(p, _result_text(a.summary), "stale" if reasons else "",
+                    a.stale_reasons = A.stale_reasons(a, config, code)
+                    a.compare_cuts(cuts_for_recording(p, fp))
+                    self._status_ready.emit(p, _result_text(a.summary), "stale" if a.is_stale else "",
                                             a.summary.get("bpm"))
                 except Exception as e:  # noqa: BLE001
                     self._status_ready.emit(p, f"error: {e}", "", None)
@@ -409,21 +428,73 @@ class RunScreen(QtWidgets.QWidget):
         if not todo:
             QtWidgets.QMessageBox.information(self, "Rename", "No analysed single-channel recordings selected.")
             return
-        skipped = []
-        for r in todo:
-            new, why = batch.rename_with_bpm(r.path, r.bpm)
+        self._rename_rows(todo, lambda r: batch.rename_with_bpm(r.path, r.bpm))
+
+    def _sync_tags(self, *_) -> None:
+        """A tag's button is lit when every selected filename has it."""
+        rows = self._selected_rows()
+        self.tags.show_state(lambda tag: bool(rows) and all(batch.has_tag(r.path, tag) for r in rows))
+
+    def toggle_tag(self, tag: str) -> None:
+        rows = self._selected_rows()
+        if not rows:
+            self._sync_tags()  # undo the click's own toggle
+            QtWidgets.QToolTip.showText(QtGui.QCursor.pos(), "Select the recordings to tag first", self)
+            return
+        on = not all(batch.has_tag(r.path, tag) for r in rows)
+        self._rename_rows([r for r in rows if batch.has_tag(r.path, tag) != on],
+                          lambda r: batch.rename_with_tag(r.path, tag, on))
+
+    def _rename_rows(self, rows: List[Row], rename: Callable[[Row], Tuple[Optional[Path], str]]) -> None:
+        skipped, recheck = [], []
+        prints = self.library.fingerprints
+        for r in rows:
+            old = r.path
+            if old in self.workers:
+                skipped.append(f"{Path(old).name}: it is being analysed")
+                continue
+            try:
+                fp = prints.lookup(old)
+            except OSError:
+                fp = None  # the rename reports the problem
+            self.rename_starting.emit(old)
+            new, why = rename(r)
             if new:
                 r.path = str(new)
-            else:
-                skipped.append(f"{Path(r.path).name}: {why}")
+                if fp:  # the audio is the same, so the new name needs no second hashing
+                    st = new.stat()
+                    prints.record(new, fp, st.st_size, st.st_mtime_ns)
+                if r.status == "queued" and not r.result and r not in self.pending:
+                    recheck.append(r.path)  # a status check under way would report to the old name
+            if why:
+                skipped.append(f"{Path(old).name}: {why}")
+            self.rename_finished.emit(old, r.path)
         self._refresh_table()
+        self._check_status(recheck)
         if skipped:
-            QtWidgets.QMessageBox.information(self, "Some files were not renamed", "\n".join(skipped[:30]))
+            QtWidgets.QMessageBox.information(self, "Some files were not fully renamed", "\n".join(skipped[:30]))
 
     def eventFilter(self, obj, ev) -> bool:
         if obj is self.table.viewport() and ev.type() == QtCore.QEvent.Type.MouseButtonDblClick:
             self._dbl_button = ev.button()
+        elif (obj is self._header and ev.type() == QtCore.QEvent.Type.Resize
+              or obj is self.tags and ev.type() == QtCore.QEvent.Type.LayoutRequest):
+            self._place_tags()
         return super().eventFilter(obj, ev)
+
+    def _place_tags(self) -> None:
+        """Keep the tags in the toolbar while they fit on it, else give them their own line below."""
+        inline = self._bar.indexOf(self.tags) >= 0
+        # Not the toolbar's own size hint: it may still count the tags at their previous width.
+        items = [self._bar.itemAt(i) for i in range(self._bar.count())]
+        others = sum(i.sizeHint().width() + self._bar.spacing() for i in items if i.widget() is not self.tags)
+        fits = others + self.tags.sizeHint().width() <= self._header_lines.contentsRect().width()
+        if fits and not inline:
+            self._header_lines.removeWidget(self.tags)
+            self._bar.insertWidget(self._tags_at, self.tags)
+        elif inline and not fits:
+            self._bar.removeWidget(self.tags)
+            self._header_lines.addWidget(self.tags)
 
     def _context_menu(self, pos: QtCore.QPoint) -> None:
         i = self.table.rowAt(pos.y())

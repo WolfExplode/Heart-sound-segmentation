@@ -2,7 +2,7 @@
 
 A Recording is identified by a blake2b hash of its decoded audio samples (never by
 filename). Decoding uses soundfile directly with a native ffmpeg/ffprobe subprocess
-fallback for container formats (.m4a, .mp4, .mkv, .mov) — zero pydub dependency.
+fallback for container formats (.m4a, .mka, .mp4, .mkv, .mov) — zero pydub dependency.
 The engine (`pcg.engine`) never touches disk or spawns subprocesses: every caller
 decodes here and passes an in-memory `AudioSignal`.
 """
@@ -25,7 +25,7 @@ from pcg.engine.config import SignalConfig
 from pcg.engine.signal import apply_bandpass_only
 from pcg.engine.types import AudioSignal
 
-AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aiff", ".aif", ".mp4", ".mkv", ".mov")
+AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aiff", ".aif", ".mka", ".mp4", ".mkv", ".mov")
 
 WFDB_EXTENSION = ".hea"
 WFDB_HEART_SOUND_NAMES = ("pcg", "digital_stethoscope")

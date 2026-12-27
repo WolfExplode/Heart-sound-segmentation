@@ -118,6 +118,9 @@ class MetricsConfig:
     hrv_max_rr_sec: float = 2.0
     hrv_max_rr_deviation: float = 0.25  # from the local median RR; larger means a missed or extra beat
     hrv_min_valid_fraction: float = 0.80
+    # RMSSD leaves out beats timed worse than this, and is not given unless enough of the beat pairs remain
+    hrv_max_timing_error_sec: float = 0.001
+    hrv_min_timed_fraction: float = 0.5
     hrv_frequency_window_sec: float = 120.0
     enable_hrv_frequency_domain: bool = True
     hrv_global_min_duration_sec: float = 300.0

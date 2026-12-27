@@ -58,6 +58,12 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 - **Noisy span**: Part of an Annotation where noise hides the heart sounds. Excluded from BPM and scoring.
 - **No-heartbeat span**: Part of an Annotation without heartbeat audio, for example a lifted
   stethoscope. A beat detected there counts as an error.
+- **Cut**: An instant in an Annotation at which the Recording is not continuous, such as a jump cut in a video. The
+  engine treats the stretches on either side as separate recordings, and nothing is measured across it.
+- **Trend**: Whether the heart rate is rising, level or falling over a stretch of a Recording. Measured from the
+  smoothed BPM curve alone; unlike a State it says nothing about single beats.
+- **Plateau**: A stretch, marked by hand, where the heart rate has levelled out, such as after a recovery. Its HRV can be
+  compared with that of another Plateau at the same BPM.
 - **Defect**: A place where an Analysis breaks one of the engine's own invariants. Found without
   ground truth, and always the engine's fault.
 - **Disagreement**: A difference between an Analysis and an Annotation. Not necessarily the engine's fault.

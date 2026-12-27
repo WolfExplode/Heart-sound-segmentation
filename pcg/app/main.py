@@ -33,7 +33,11 @@ HELP = """\
 <tr><td><b>X / Del</b></td><td>delete selected span (else the one under the playhead)</td></tr>
 <tr><td><b>F</b></td><td>relabel S1 ↔ S2</td></tr>
 <tr><td><b>N + drag</b></td><td>Noisy (gray) — noise obscures any heartbeat that may be present</td></tr>
-<tr><td><b>M + drag</b></td><td>No heartbeat audio (purple) — e.g. lifted stethoscope or audio cut</td></tr>
+<tr><td><b>M + drag</b></td><td>No heartbeat audio (purple) — e.g. lifted stethoscope</td></tr>
+<tr><td><b>↑ / ↓ + drag</b></td><td>on the heart-rate graph: mark a rise / a fall</td></tr>
+<tr><td><b>→ + drag</b></td><td>on the heart-rate graph: mark a plateau; Summary lists the HRV of each</td></tr>
+<tr><td><b>← + drag</b></td><td>on the heart-rate graph: neither, clears the shading</td></tr>
+<tr><td><b>C</b></td><td>cut at the playhead: the recording is not continuous here, e.g. a jump cut (C on a cut removes it)</td></tr>
 <tr><td><b>Drag an edge</b></td><td>resize either annotation in the States lane</td></tr>
 <tr><td><b>A</b></td><td>replace the loop region with the algorithm's output</td></tr>
 <tr><td><b>] / [</b></td><td>next / previous Defect or Disagreement (panel filter applies)</td></tr>
@@ -62,6 +66,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(self.tabs)
         self.run_screen.open_requested.connect(self.open_in_workspace)
         self.run_screen.analysis_finished.connect(self.workspace.refresh_analysis)
+        self.run_screen.rename_starting.connect(self.workspace.release_recording)
+        self.run_screen.rename_finished.connect(self.workspace.recording_renamed)
         self.workspace.title_changed.connect(self._title)
         self._title("")
         self._menus()
@@ -69,7 +75,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if geo is not None:
             self.restoreGeometry(geo)
         else:
-            self.resize(1600, 950)
+            self.resize(1600, 950)  # the size it returns to when un-maximized
+            self.setWindowState(QtCore.Qt.WindowState.WindowMaximized)
 
     def _menus(self) -> None:
         ws = self.workspace
@@ -146,6 +153,9 @@ def main(paths: Optional[List[str]] = None, library: Optional[str] = None, analy
         app.setEffectEnabled(effect, False)
     win = MainWindow(A.Library(library))
     win.show()
+    # Windows maximizes the frame at once, but Qt lays the content out to match only when it handles
+    # the resize event. Do that before opening a recording blocks the event loop.
+    app.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
     paths = [str(Path(p).resolve()) for p in (paths or [])]
     if paths:
         win.run_screen.add_paths(paths)

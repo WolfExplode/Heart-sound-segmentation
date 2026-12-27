@@ -1,5 +1,6 @@
 """pcg.batch: filename BPM tags, BPM rename, input collection, run settings."""
 import numpy as np
+import pytest
 import soundfile as sf
 
 from pcg import analysis, annotation, batch
@@ -31,6 +32,103 @@ def test_rename_with_bpm_moves_annotation_sidecar(tmp_path):
     assert annotation.sidecar_path(new).exists() and not annotation.sidecar_path(rec).exists()
     assert batch.rename_with_bpm(new, {"start_bpm": 101, "min_bpm": 70, "max_bpm": 141}) == (None, "already tagged")
     assert batch.rename_with_bpm(new, None) == (None, "no BPM result")
+
+
+def test_rename_reports_a_file_in_use(tmp_path, monkeypatch):
+    rec = tmp_path / "rec.wav"
+    rec.write_bytes(b"")
+    bpm = {"start_bpm": 101, "min_bpm": 70, "max_bpm": 141}
+
+    def locked(src, dst):
+        exc = PermissionError(13, "in use")
+        exc.winerror = 32
+        raise exc
+
+    monkeypatch.setattr(batch.os, "rename", locked)
+    new, why = batch.rename_with_bpm(rec, bpm)
+    assert new is None and "in use" in why and rec.exists()
+
+
+def test_rename_is_undone_when_the_label_file_is_in_use(tmp_path, monkeypatch):
+    rec = tmp_path / "rec.wav"
+    rec.write_bytes(b"")
+    sidecar = annotation.sidecar_path(rec)
+    sidecar.write_text("{}")
+    real = batch.os.rename
+
+    def rename(src, dst):
+        if src == sidecar:
+            raise PermissionError(13, "in use")
+        real(src, dst)
+
+    monkeypatch.setattr(batch.os, "rename", rename)
+    new, why = batch.rename_with_bpm(rec, {"start_bpm": 101, "min_bpm": 70, "max_bpm": 141})
+    assert new is None and "label file" in why and rec.exists() and sidecar.exists()
+
+
+@pytest.mark.parametrize("without, tagged", [
+    ("rec", "rec 🏃"), ("rec [93,85-184bpm]", "rec [93,85-184bpm] 🏃"), ("rec 💦", "rec 💦 🏃")])
+def test_emoji_is_added_at_the_end_and_removed(without, tagged):
+    assert batch.renamed_with_tag(f"{without}.mkv", "🏃", True).name == f"{tagged}.mkv"
+    assert batch.renamed_with_tag(f"{tagged}.mkv", "🏃", True).name == f"{tagged}.mkv"
+    assert batch.renamed_with_tag(f"{tagged}.mkv", "🏃", False).name == f"{without}.mkv"
+
+
+def test_emoji_typed_by_hand_is_removed_wherever_it_is():
+    for name, clean in (("168 rec💦 [164,75-167bpm]", "168 rec [164,75-167bpm]"), ("a 💦 b💦", "a b"),
+                        ("rec💦⭐", "rec⭐"), ("rec🌟💦", "rec🌟"), ("💦rec", "rec")):
+        assert batch.renamed_with_tag(f"{name}.mp4", "💦", False).name == f"{clean}.mp4"
+
+
+def test_bpm_tag_before_an_emoji_is_replaced():
+    bpm = {"start_bpm": 101, "min_bpm": 70, "max_bpm": 141}
+    for name, want in (("rec [93,85-184bpm] 🏃", "rec [101,70-141bpm] 🏃"), ("rec 🏃 [93,85-184bpm]", "rec 🏃 [101,70-141bpm]"),
+                       ("rec 🏃", "rec 🏃 [101,70-141bpm]"), ("rec💦 74,73-142bpm⭐", "rec💦 [101,70-141bpm]⭐")):
+        assert batch.renamed_with_bpm(f"{name}.mkv", bpm).name == f"{want}.mkv"
+
+
+def test_bpm_tag_before_a_text_tag_is_replaced():
+    bpm = {"start_bpm": 101, "min_bpm": 70, "max_bpm": 141}
+    assert (batch.renamed_with_bpm("rec [93,85-184bpm] after exercise ⭐.mkv", bpm).name
+            == "rec [101,70-141bpm] after exercise ⭐.mkv")
+
+
+@pytest.mark.parametrize("tag, has, has_not", [
+    ("run", ("rec run", "run-2", "a (run) b"), ("running", "prerun", "rec")),
+    ("c++ (v1.5)", ("rec c++ (v1.5)",), ("rec c",)),
+    ("❤️", ("rec❤️", "rec ❤"), ("rec",)),
+    ("🏃", ("rec🏃",), ("rec🏃\u200d♀️", "rec🏃🏽"))])
+def test_text_tags_match_whole_words(tag, has, has_not):
+    assert all(batch.has_tag(f"{n}.wav", tag) for n in has)
+    assert not any(batch.has_tag(f"{n}.wav", tag) for n in has_not)
+    added = batch.renamed_with_tag("rec.v2.wav", tag, True)
+    assert added.name == f"rec.v2 {tag}.wav"
+    assert batch.renamed_with_tag(added, tag, False).name == "rec.v2.wav"
+
+
+def test_tag_problem():
+    assert not any(map(batch.tag_problem, ("🏃", "after exercise", "R&B", "心音")))
+    assert all(map(batch.tag_problem, ("", "a/b", "a\\b", "why?", "a:b")))
+
+
+def test_emoji_rename_moves_the_recordings_own_label_file(tmp_path):
+    rec, other = tmp_path / "rec.flac", tmp_path / "rec.annotation.json"
+    rec.write_bytes(b"")
+    other.write_text("rec.wav's labels")
+    (tmp_path / "rec.flac.annotation.json").write_text("own")
+    new, why = batch.rename_with_tag(rec, "💦", True)
+    assert why == "" and new.exists() and other.exists()
+    assert (tmp_path / "rec 💦.flac.annotation.json").read_text() == "own"
+    other.unlink()
+    assert batch.rename_with_tag(new, "💦", False) == (rec, "")
+    assert (tmp_path / "rec.flac.annotation.json").read_text() == "own"
+
+
+def test_emoji_is_kept_when_it_is_the_whole_name(tmp_path):
+    rec = tmp_path / "💦.wav"
+    rec.write_bytes(b"")
+    new, why = batch.rename_with_tag(rec, "💦", False)
+    assert new is None and why and rec.exists()
 
 
 # --- inputs ------------------------------------------------------------------------

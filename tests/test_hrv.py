@@ -9,7 +9,9 @@ import pytest
 from pcg.engine import EngineConfig
 from pcg.engine.beat_timing import refine_beat_times
 from pcg.engine.config import MetricsConfig
-from pcg.engine.metrics import beat_support, calculate_global_hrv_frequency, calculate_metrics, calculate_windowed_hrv
+from pcg.engine.metrics import (
+    beat_support, calculate_global_hrv_frequency, calculate_hrv, calculate_metrics, calculate_windowed_hrv,
+)
 
 SR = 600
 
@@ -197,8 +199,34 @@ def test_beat_times_are_refined_to_the_sound():
         near = np.abs(t - beat) < 0.06
         audio[near] += np.sin(2 * np.pi * 50 * (t[near] - beat)) * np.exp(-(((t[near] - beat) / 0.02) ** 2))
     rough = np.round((true + rng.normal(0, 0.004, len(true))) * 100) / 100  # the engine's 10 ms frames
-    fine = refine_beat_times(audio, rate, rough)
+    fine, error = refine_beat_times(audio, rate, rough)
     assert np.std(np.diff(rough - true)) > 0.004 > 0.001 > np.std(np.diff(fine - true))
+    assert error.max() < 0.001
+
+    loud = np.abs(t - true[40]) < 0.1
+    audio[loud] += 4.0 * rng.standard_normal(loud.sum())
+    fine, error = refine_beat_times(audio, rate, rough)
+    assert np.argmax(error) == 40 and error[40] > 0.001 > np.median(error)
+
+
+def test_mistimed_beats_are_left_out_of_rmssd_only():
+    rng = np.random.default_rng(2)
+    true = 1.0 + np.cumsum(0.4 + 0.004 * rng.standard_normal(300))
+    noisy = rng.random(300) < 0.1
+    heard = true + np.where(noisy, rng.normal(0, 0.015, 300), 0.0)
+    error = np.where(noisy, 0.01, 0.0003)
+    clean, plain, fixed = (calculate_hrv(x, timing_error=e)[2] for x, e in ((true, None), (heard, None), (heard, error)))
+    assert plain["rmssd_ms"] > 1.3 * clean["rmssd_ms"]
+    assert fixed["rmssd_ms"] == pytest.approx(clean["rmssd_ms"], rel=0.1)
+    assert fixed["sdnn_ms"] == plain["sdnn_ms"] and fixed["timed_interval_pct"] < 90.0
+
+
+def test_mostly_mistimed_beats_give_no_rmssd_but_keep_the_rest():
+    beats = 1.0 + np.cumsum(_noisy_rr(300))
+    windowed, _, out = calculate_hrv(beats, timing_error=np.where(np.arange(300) % 3, 0.0003, 0.01))
+    assert not {"rmssd_ms", "pnn50_pct", "avg_rmssdc"} & out.keys()
+    assert np.isfinite([out["sdnn_ms"], out["mean_rr_ms"]]).all()
+    assert np.isnan(windowed.rmssdc).all() and np.isfinite(windowed.sdnn).any()
 
 
 def test_annotation_hrv_skips_noisy_stretches_and_exports_intervals(tmp_path):

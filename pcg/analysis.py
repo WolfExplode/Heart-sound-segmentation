@@ -13,7 +13,7 @@ import json
 import os
 from pathlib import Path
 import runpy
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import zipfile
 
 import numpy as np
@@ -35,6 +35,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _ENGINE_DIR = _REPO_ROOT / "pcg" / "engine"
 _CONFIG_FILE = _ENGINE_DIR / "config.py"
 
+CUTS_CHANGED = "cuts were added, moved or removed"
 RUN_SETTING_KEYS = ("signal.analysis_start_sec", "analysis_start_sec")
 ProgressFn = Callable[[str], None]
 
@@ -106,6 +107,17 @@ class Analysis:
     @property
     def is_stale(self) -> bool:
         return bool(self.stale_reasons)
+
+    @property
+    def cuts(self) -> Tuple[float, ...]:
+        """Seconds at which this run took the recording to be not continuous."""
+        return tuple(self.run_settings.get("cuts") or ())
+
+    def compare_cuts(self, cuts: Sequence[float]) -> None:
+        """Mark this Analysis stale if it was not made with *cuts*, those of the Annotation."""
+        self.stale_reasons = [r for r in self.stale_reasons if r != CUTS_CHANGED]
+        if self.cuts != tuple(cuts):
+            self.stale_reasons.append(CUTS_CHANGED)
 
 
 def _json_default(o: Any) -> Any:
@@ -255,8 +267,12 @@ def build(
     run_settings: Optional[Dict[str, Any]] = None,
     config: Optional[EngineConfig] = None,
     progress: Optional[ProgressFn] = None,
+    cuts: Sequence[float] = (),
 ) -> List[Analysis]:
-    """Decode *recording_path* once via ``pcg.audio`` and build one ``Analysis`` per channel."""
+    """Decode *recording_path* once via ``pcg.audio`` and build one ``Analysis`` per channel.
+
+    The stretches between *cuts* (seconds) are analyzed as separate recordings.
+    """
     clean_run = {}
     if run_settings:
         for k in RUN_SETTING_KEYS:
@@ -264,6 +280,8 @@ def build(
                 clean_run["analysis_start_sec"] = float(run_settings[k])
 
     cfg = effective_config(clean_run, config or current_config())
+    if len(cuts):
+        clean_run["cuts"] = sorted(float(t) for t in cuts)
     code_fp = code_fingerprint()
     path = Path(recording_path)
     dur = audio.duration_sec(path)
@@ -274,7 +292,7 @@ def build(
             if progress:
                 progress(msg if _ch == audio.CHANNEL_MIXED else f"[{_ch}] {msg}")
 
-        res = run_analysis(signal_in, cfg, progress_callback=_prog)
+        res = run_analysis(signal_in, cfg, cuts=clean_run.get("cuts", ()), progress_callback=_prog)
         offset = audio.time_offset_sec(cfg.signal.analysis_start_sec, res.sample_rate)
         raw_spans = res.timeline.spans if res.timeline is not None else ()
         span_reasons = explain_timeline(res, cfg.timeline)

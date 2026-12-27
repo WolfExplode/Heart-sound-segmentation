@@ -6,11 +6,12 @@ so ``ConditionedSignal`` is completely immutable downstream.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from fractions import Fraction
 import logging
 import math
 import warnings
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -37,6 +38,7 @@ except ImportError:  # pragma: no cover
 from .config import SignalConfig
 from .types import AudioSignal, ConditionedSignal, NoiseSegment
 
+_MIN_PIECE_SEC = 0.1  # cuts closer together than this are one cut
 _NO_NOISE_ENVELOPE = "High-frequency noise envelope failed; continuing without noise removal: %s"
 
 
@@ -485,4 +487,85 @@ def condition_signal(audio: AudioSignal, cfg: SignalConfig = SignalConfig()) -> 
         frame_rate=cfg.frame_rate,
         noise_segments=noise_segments,
         detected_hum_hz=hum_hz,
+    )
+
+
+def _fit(x: np.ndarray, n: int) -> np.ndarray:
+    """*x* with exactly *n* rows: resampling a piece can give one more or less."""
+    if len(x) >= n:
+        return x[:n]
+    return np.pad(x, [(0, n - len(x))] + [(0, 0)] * (x.ndim - 1), mode="edge")
+
+
+def condition_pieces(
+    audio: AudioSignal, cuts: Sequence[float], cfg: SignalConfig = SignalConfig(),
+) -> List[ConditionedSignal]:
+    """Condition each stretch between *cuts* (seconds in *audio*) as a recording of its own.
+
+    Pieces meet on spectrogram frames, so a cut moves by up to half a frame.
+    """
+    if not len(cuts):
+        return [condition_signal(audio, cfg)]
+    rate, frame_rate = audio.sample_rate, cfg.frame_rate
+    start = max(0.0, float(cfg.analysis_start_sec))
+    samples = _trim_start(audio.samples, rate, start)
+    cfg = replace(cfg, analysis_start_sec=0.0)
+    n_frames = len(samples) * frame_rate / rate
+    shortest = _MIN_PIECE_SEC * frame_rate
+    edges = [0]
+    for frame in sorted(int(round((t - start) * frame_rate)) for t in cuts):
+        if frame - edges[-1] >= shortest and n_frames - frame >= shortest:
+            edges.append(frame)
+    hop = cfg.target_sample_rate // frame_rate
+    out: List[ConditionedSignal] = []
+    for a, b in zip(edges, edges[1:] + [None]):
+        last = None if b is None else int(round(b * rate / frame_rate))
+        piece = condition_signal(AudioSignal(samples[int(round(a * rate / frame_rate)) : last], rate), cfg)
+        if b is not None:
+            n = (b - a) * hop
+            inverse, removed = piece.inverse_band_envelope, piece.noise_removed_envelope
+            piece = replace(
+                piece,
+                bandpass_envelope=_fit(piece.bandpass_envelope, n),
+                noise_floor=_fit(piece.noise_floor, n),
+                troughs=piece.troughs[piece.troughs < n],
+                inverse_band_envelope=None if inverse is None else _fit(inverse, n),
+                noise_removed_envelope=None if removed is None else _fit(removed, n),
+                analysis_audio=_fit(piece.analysis_audio, n),
+                spectrogram=_fit(piece.spectrogram, b - a),
+            )
+        out.append(piece)
+    return out
+
+
+def join_pieces(pieces: Sequence[ConditionedSignal]) -> ConditionedSignal:
+    """The pieces of ``condition_pieces`` as one signal on the clock of the whole recording."""
+    if len(pieces) == 1:
+        return pieces[0]
+    starts = np.r_[0, np.cumsum([p.n_samples for p in pieces])[:-1]]
+    rate = pieces[0].sample_rate
+
+    def join(name: str) -> np.ndarray:
+        return np.concatenate([getattr(p, name) for p in pieces])
+
+    has_inverse = any(p.inverse_band_envelope is not None for p in pieces)
+    has_removed = any(p.noise_removed_envelope is not None for p in pieces)
+    return replace(
+        pieces[0],
+        bandpass_envelope=join("bandpass_envelope"),
+        noise_floor=join("noise_floor"),
+        troughs=np.concatenate([p.troughs + start for p, start in zip(pieces, starts)]).astype(np.intp),
+        # A piece without a noise envelope has no measured noise to remove.
+        inverse_band_envelope=np.concatenate([
+            np.zeros(p.n_samples) if p.inverse_band_envelope is None else p.inverse_band_envelope for p in pieces
+        ]) if has_inverse else None,
+        noise_removed_envelope=join("envelope") if has_removed else None,
+        analysis_audio=join("analysis_audio"),
+        spectrogram=join("spectrogram"),
+        noise_segments=tuple(
+            replace(s, start=s.start + start / rate, end=s.end + start / rate)
+            for p, start in zip(pieces, starts) for s in p.noise_segments
+        ),
+        detected_hum_hz=next((p.detected_hum_hz for p in pieces if p.detected_hum_hz is not None), None),
+        cuts=tuple(float(start) / rate for start in starts[1:]),
     )

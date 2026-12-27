@@ -119,7 +119,7 @@ def _prepare_one(task: Tuple[str, str, str, str]) -> Dict[str, Any]:
             windows = np.asarray(labeled_windows(derived), dtype=np.float64)
     elif source == "manual":
         ann = annotation.load(label_path)
-        derived = annotation.derived_states(ann.spans)
+        derived = annotation.derived_states(ann.spans, ann.cuts)
         gt_s1 = np.asarray([s.center for s in ann.spans if s.kind == annotation.S1], dtype=np.float64)
         gt_s2 = np.asarray([s.center for s in ann.spans if s.kind == annotation.S2], dtype=np.float64)
         windows = np.asarray(labeled_windows([(a, b, k) for a, b, k in derived if k != annotation.NOISY]), dtype=np.float64)

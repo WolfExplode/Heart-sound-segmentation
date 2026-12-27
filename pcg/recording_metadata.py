@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+from pcg.trend import TRENDS, Marks, TrendMark
+
 
 def metadata_path(library_root, fingerprint: str) -> Path:
     if not fingerprint or any(
@@ -28,7 +30,23 @@ def load(library_root, fingerprint: str) -> dict:
         or any(not isinstance(value, dict) for value in data.get("recoveries", {}).values())
     ):
         raise ValueError("Unsupported recording metadata format")
+    try:
+        trend_marks(data)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Unsupported recording metadata format") from exc
     return data
+
+
+def trend_marks(data: dict) -> Marks:
+    """Rises, falls, plateaus and level stretches marked by hand."""
+    marks = tuple(TrendMark(float(m["start"]), float(m["end"]), m["trend"]) for m in data.get("trend", []))
+    if any(m.trend not in TRENDS or not m.start < m.end for m in marks):
+        raise ValueError("invalid trend mark")
+    return marks
+
+
+def set_trend_marks(data: dict, marks: Marks) -> None:
+    data["trend"] = [{"start": m.start, "end": m.end, "trend": m.trend} for m in marks]
 
 
 def save(library_root, fingerprint: str, data: dict) -> None:

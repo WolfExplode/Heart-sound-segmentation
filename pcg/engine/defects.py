@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .config import QualityConfig
+from .math_utils import spans_cut
 from .types import (
     BeatAttribution,
     PeakType,
@@ -54,6 +55,7 @@ def check_bpm_plausibility(
     cfg: QualityConfig = QualityConfig(),
     *,
     confidence: float = 1.0,
+    cuts: Sequence[float] = (),
 ) -> QualityReport:
     """Warn when raw instantaneous BPM is implausible or the detector was unsure (diagnostic only)."""
     bt = np.asarray(bpm_times, dtype=np.float64)
@@ -75,7 +77,7 @@ def check_bpm_plausibility(
     if len(ib) >= 2:
         raw_ratio = ib[1:] / np.maximum(ib[:-1], 1e-9)
         sym_ratio = np.maximum(raw_ratio, 1.0 / np.maximum(raw_ratio, 1e-9))
-        jump_frac = float(np.mean(sym_ratio > cfg.bpm_jump_ratio_threshold))
+        jump_frac = float(np.mean((sym_ratio > cfg.bpm_jump_ratio_threshold) & ~spans_cut(bt, cuts)))
         metrics["jump_fraction"] = jump_frac
         if enough and jump_frac > cfg.bpm_anomaly_fraction_threshold:
             reasons.append(
@@ -127,19 +129,23 @@ def find_overlaps(spans: Sequence[StateSpan], sample_rate: int) -> List[Defect]:
     return out
 
 
-def find_sequence_violations(spans: Sequence[StateSpan], sample_rate: int) -> List[Defect]:
+def find_sequence_violations(
+    spans: Sequence[StateSpan], sample_rate: int, cuts: Sequence[float] = (),
+) -> List[Defect]:
+    """States out of order, except across the *cuts* (seconds), where any state may follow any other."""
     sr = float(sample_rate)
+    cut_samples = {int(round(t * sr)) for t in cuts}
     segs = sorted(((s.start, s.end, s.state) for s in spans if s.end > s.start and s.state in _REAL))
     runs: List[Tuple[int, int, str]] = []
     for a0, a1, st in segs:
-        if runs and st == runs[-1][2] and a0 <= runs[-1][1]:
+        if runs and st == runs[-1][2] and a0 <= runs[-1][1] and a0 not in cut_samples:
             runs[-1] = (runs[-1][0], max(runs[-1][1], a1), st)
         else:
             runs.append((a0, a1, st))
 
     out: List[Defect] = []
     for (p0, p1, pn), (c0, c1, cn) in zip(runs, runs[1:]):
-        if c0 == p1 and _NEXT[pn] != cn:
+        if c0 == p1 and _NEXT[pn] != cn and c0 not in cut_samples:
             suffix = " — missing S1" if pn == "diastole" and cn == "S2" else ""
             out.append(Defect(KIND_SEQUENCE, p0 / sr, c1 / sr, f"{pn} -> {cn} (expected {_NEXT[pn]}){suffix}"))
     return out
@@ -205,6 +211,7 @@ def find_defects(
     sample_rate: int,
     duration_sec: float,
     quality: QualityReport,
+    cuts: Sequence[float] = (),
 ) -> List[Defect]:
     """Collect all structural invariant violations of one analysis run, sorted by time."""
     spans = timeline.spans if timeline is not None else []
@@ -212,7 +219,7 @@ def find_defects(
     if sample_rate > 0:
         out.extend(find_overlaps(spans, sample_rate))
         out.extend(find_peak_state_mismatches(attributions, spans, sample_rate))
-        out.extend(find_sequence_violations(spans, sample_rate))
+        out.extend(find_sequence_violations(spans, sample_rate, cuts))
         if timeline is not None and timeline.n_samples > 0:
             out.extend(find_coverage_desync(timeline.to_dense_labels(), spans, sample_rate))
     if quality.failed:

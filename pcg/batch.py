@@ -32,6 +32,7 @@ class RunSettings:
 class Job:
     path: str
     start_sec: float = 0.0
+    cuts: Optional[Tuple[float, ...]] = None  # None: those marked in the Annotation beside the recording
 
 
 @dataclass
@@ -58,6 +59,9 @@ _TAG_TAIL_RE = re.compile(
     r"))+$",
     re.IGNORECASE,
 )
+DEFAULT_TAGS = ("🏃", "💦", "⭐", "🌟")  # filename tags the app offers until the user changes them
+_SYMBOL_TAIL_RE = re.compile(r"[^\w()\[\]]+$")
+_OWN_BPM_TAG_RE = re.compile(r"\[\d+,\d+-\d+bpm\]")
 _MAX_BASENAME_LEN = 255
 _MAX_FULL_PATH_LEN = 260
 
@@ -72,34 +76,98 @@ def format_bpm_tag(start_bpm: float, min_bpm: float, max_bpm: float) -> str:
 
 def renamed_with_bpm(path: os.PathLike | str, bpm: Dict) -> Path:
     p = Path(path)
-    clean = strip_bpm_tags(p.stem)
+    stem, after = p.stem, ""
     tag = format_bpm_tag(bpm["start_bpm"], bpm["min_bpm"], bpm["max_bpm"])
-    return p.with_name((f"{clean} {tag}" if clean else tag) + p.suffix)
+    if strip_bpm_tags(stem) == stem:  # no BPM at the end, but it may be followed by other tags
+        symbols = _SYMBOL_TAIL_RE.search(stem)
+        own = list(_OWN_BPM_TAG_RE.finditer(stem))
+        if symbols and strip_bpm_tags(stem[:symbols.start()]) != stem[:symbols.start()]:
+            stem, after = stem[:symbols.start()], symbols.group().rstrip()  # "rec 120bpm⭐"
+        elif own:
+            stem, after = stem[:own[-1].end()], stem[own[-1].end():]  # "rec [100,80-206bpm] after exercise"
+    clean = strip_bpm_tags(stem)
+    return p.with_name((f"{clean} {tag}" if clean else tag) + after + p.suffix)
+
+
+def tag_problem(tag: str) -> str:
+    """Why *tag* cannot be part of a filename; empty if it can."""
+    if not tag:
+        return "Enter an emoji or some text"
+    if re.search(r'[<>:"/\\|?*\x00-\x1f]', tag):
+        return 'A filename cannot contain any of < > : " / \\ | ? *'
+    return ""
+
+
+def _tag_re(tag: str) -> re.Pattern:
+    """Match whole words only, and an emoji only when it is not part of a longer one (🏃 in 🏃‍♀️)."""
+    core = tag.rstrip("\ufe0f") or tag  # emoji are typed with and without this presentation mark
+    before = r"(?<!\w)" if re.match(r"\w", core[0]) else r"(?<!\u200d)"
+    after = r"(?!\w)" if re.match(r"\w", core[-1]) else r"\ufe0f?(?![\ufe0f\u200d\U0001F3FB-\U0001F3FF])"
+    return re.compile(rf"\s*{before}{re.escape(core)}{after}\s*")
+
+
+def has_tag(path: os.PathLike | str, tag: str) -> bool:
+    return bool(_tag_re(tag).search(Path(path).stem))
+
+
+def renamed_with_tag(path: os.PathLike | str, tag: str, on: bool) -> Path:
+    """Add *tag* at the end of the name, or remove it wherever it is in the name."""
+    p = Path(path)
+    if on:
+        return p if has_tag(p, tag) else p.with_name(f"{p.stem} {tag}{p.suffix}")
+    stem = _tag_re(tag).sub(lambda m: " " if m.group() != m.group().strip() else "", p.stem).strip()
+    return p.with_name(stem + p.suffix) if stem else p
 
 
 def rename_with_bpm(path: os.PathLike | str, bpm: Optional[Dict]) -> Tuple[Optional[Path], str]:
     if not bpm:
         return None, "no BPM result"
-    src = Path(path)
+    return _rename(Path(path), renamed_with_bpm(path, bpm), "already tagged")
+
+
+def rename_with_tag(path: os.PathLike | str, tag: str, on: bool) -> Tuple[Optional[Path], str]:
+    if not on and has_tag(path, tag) and renamed_with_tag(path, tag, on) == Path(path):
+        return None, "the name has nothing else in it"
+    return _rename(Path(path), renamed_with_tag(path, tag, on), "already tagged" if on else "not tagged")
+
+
+def _rename(src: Path, dst: Path, unchanged: str) -> Tuple[Optional[Path], str]:
+    """Rename a Recording and its label file together."""
     if audio.is_wfdb(src):
         return None, "a WFDB header must keep its name"
-    dst = renamed_with_bpm(src, bpm)
     if len(dst.name) > _MAX_BASENAME_LEN or len(str(dst.resolve())) > _MAX_FULL_PATH_LEN:
         return None, "the new name would be too long"
     if os.path.normcase(str(src.resolve())) == os.path.normcase(str(dst.resolve())):
-        return None, "already tagged"
+        return None, unchanged
     if dst.exists():
         return None, f"{dst.name} already exists"
     from pcg import annotation
 
-    sidecar = annotation.sidecar_path(src)
-    os.rename(src, dst)
-    if sidecar.exists() and not annotation.sidecar_path(dst).exists():
-        os.rename(sidecar, annotation.sidecar_path(dst))
+    sidecars = annotation.renamed_sidecars(src, dst)
+    sidecar, new_sidecar = next((pair for pair in sidecars if pair[0].exists()), sidecars[-1])
+    try:
+        os.rename(src, dst)
+    except OSError as exc:
+        return None, _rename_error(exc)
+    try:
+        if sidecar.exists() and not new_sidecar.exists():
+            os.rename(sidecar, new_sidecar)
+    except OSError as exc:
+        try:
+            os.rename(dst, src)  # keep the recording and its labels under one name
+        except OSError:
+            return dst, f"its label file kept the old name: {_rename_error(exc)}"
+        return None, f"its label file could not be renamed: {_rename_error(exc)}"
     return dst, ""
 
 
-_EXT_PREFERENCE = {".wav": 2, ".flac": 1, ".mp3": 1, ".m4a": 1, ".ogg": 1, ".mp4": 1, ".mkv": 1, ".mov": 1}
+def _rename_error(exc: OSError) -> str:
+    if getattr(exc, "winerror", None) == 32:  # ERROR_SHARING_VIOLATION
+        return "the file is in use; close whatever has it open and try again"
+    return exc.strerror or str(exc)
+
+
+_EXT_PREFERENCE = {".wav": 2, ".flac": 1, ".mp3": 1, ".m4a": 1, ".ogg": 1, ".mka": 1, ".mp4": 1, ".mkv": 1, ".mov": 1}
 
 
 def _dedupe_key(path: Path) -> str:
@@ -131,12 +199,15 @@ def analyze(
     fingerprint: str,
     progress: Optional[Callable[[str], None]] = None,
 ) -> JobResult:
+    from pcg import annotation
+
     try:
         lib = analysis.Library(library_root)
+        cuts = annotation.cuts_for_recording(job.path, fingerprint) if job.cuts is None else job.cuts
         built = analysis.build(
             job.path, fingerprint=fingerprint, channel=settings.channel,
             run_settings=settings.engine_settings(job.start_sec),
-            progress=progress,
+            progress=progress, cuts=cuts,
         )
         res = JobResult(job.path, True)
         for a in built:

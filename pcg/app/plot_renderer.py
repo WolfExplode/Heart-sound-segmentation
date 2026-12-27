@@ -12,9 +12,11 @@ from pcg import analysis as A
 from pcg import annotation as an
 from pcg.clock import clock_text
 from pcg.export import reported_bpm_series
-from pcg.present import KIND_LINE, KIND_POINTS, ROLE_ENVELOPE, ROLE_NOISE, ROLE_S1, ROLE_S2, Trace
+from pcg.present import KIND_LINE, KIND_POINTS, KIND_SPANS, ROLE_ENVELOPE, ROLE_NOISE, ROLE_S1, ROLE_S2, Trace
+from pcg.trend import Marks, Peak, bpm_peak, bpm_trend
 
 from . import theme
+from .hrv_overlay import HRV_RMSSD, HRV_SDNN, HrvOverlay
 from .items import BandsItem, EnvelopeItem, SpanRow, SpanRowsItem, palette_row
 from .lane_stack import LaneStack
 from .lanes import Lane, whole_data_bounds
@@ -27,6 +29,8 @@ from .widgets import LegendEntry
 ANN_BPM = "BPM from Annotation"                 # smoothed like the result curve
 ANN_BPM_INSTANT = "Instant BPM from Annotation"  # one value per S1-S1 interval
 BPM_TRACE = "BPM"  # the result heart-rate line the high/low marks follow
+BPM_TREND = "Rising (orange) / falling (blue)"
+BPM_PEAK = "Before / after the peak"
 
 PSEUDO_TRACES = (
     TraceMeta(ORIGINAL_ENVELOPE, "signal", KIND_LINE, theme.DISPLAY),
@@ -35,6 +39,10 @@ PSEUDO_TRACES = (
     TraceMeta(PEAKS_NOISE, "signal", KIND_POINTS, theme.RESULT, ROLE_NOISE),
     TraceMeta(ANN_BPM, "bpm", KIND_LINE, theme.ANNOTATION_GROUP, theme.ROLE_ANNOTATION, estimate=True, visible=True),
     TraceMeta(ANN_BPM_INSTANT, "bpm", KIND_POINTS, theme.ANNOTATION_GROUP, theme.ROLE_ANNOTATION),
+    TraceMeta(BPM_TREND, "bpm", KIND_SPANS, theme.DISPLAY, visible=True),
+    TraceMeta(BPM_PEAK, "bpm", KIND_LINE, theme.DISPLAY),
+    TraceMeta(HRV_SDNN, "bpm", KIND_LINE, theme.DISPLAY, theme.ROLE_SDNN, visible=True),
+    TraceMeta(HRV_RMSSD, "bpm", KIND_LINE, theme.DISPLAY, theme.ROLE_RMSSD, visible=True),
 )
 
 
@@ -50,12 +58,15 @@ class PlotRenderer:
     def __init__(self, stack: LaneStack, settings: Settings):
         self.stack = stack
         self.settings = settings
+        self.hrv = HrvOverlay(stack.lanes["bpm"])
         self.trace_vis: Dict[str, bool] = settings.trace_visibility()
         self.stages_on: Dict[str, bool] = settings.stages()
         self.metas: Dict[str, TraceMeta] = {}
         self.styles: Dict[str, theme.TraceStyle] = {}
         self.peak_kinds: np.ndarray = np.array([], dtype=object)
         self.ann_bpm: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None
+        self.peak: Optional[Peak] = None  # while it is marked on the graph
+        self._cut_lines: List[Tuple[pg.PlotItem, pg.InfiniteLine]] = []
 
     # ── Trace visibility policy ──────────────────────────────────────────
     def offered(self, m: TraceMeta) -> bool:
@@ -75,7 +86,9 @@ class PlotRenderer:
             self.styles = theme.assign_styles(self.metas.values())
 
     def clear_plots(self, overview_curve: pg.PlotDataItem) -> None:
-        self.ann_bpm = None
+        self.ann_bpm = self.peak = None
+        self.hrv.clear()
+        self._clear_cuts()
         for lane in self.stack.lanes.values():
             for item in lane.items.values():
                 lane.plot.removeItem(item)
@@ -186,23 +199,47 @@ class PlotRenderer:
             return
         if item is None:
             if name == ANN_BPM:
-                item = pg.PlotDataItem(pen=theme.pen(self.styles[name], alpha=200))
+                item = pg.PlotDataItem(pen=theme.pen(self.styles[name], alpha=200), connect="finite")
             else:
                 item = self._points_item(name, [], [], size=4)
             item.setZValue(4)
             lane.items[name] = item
             self.add_item(lane, item)
             if self.ann_bpm is not None:
-                t, instant, smooth = self.ann_bpm
-                item.setData(t, smooth if name == ANN_BPM else instant)
+                self._set_ann_bpm_data(item, name)
         item.setVisible(shown)
 
     def update_ann_bpm_data(self, t: np.ndarray, instant: np.ndarray, smooth: np.ndarray) -> None:
         self.ann_bpm = (t, instant, smooth)
-        for name, values in ((ANN_BPM, smooth), (ANN_BPM_INSTANT, instant)):
+        for name in (ANN_BPM, ANN_BPM_INSTANT):
             item = self.stack.lanes["bpm"].items.get(name)
             if item is not None:
-                item.setData(t, values)
+                self._set_ann_bpm_data(item, name)
+
+    def _set_ann_bpm_data(self, item: pg.PlotDataItem, name: str) -> None:
+        t, instant, smooth = self.ann_bpm
+        if name == ANN_BPM:
+            item.setData(t, smooth)
+        else:
+            known = np.isfinite(instant)  # a cut is a NaN, which only the line needs
+            item.setData(t[known], instant[known])
+
+    # ── Cuts ─────────────────────────────────────────────────────────────
+    def _clear_cuts(self) -> None:
+        for plot, line in self._cut_lines:
+            plot.removeItem(line)
+        self._cut_lines = []
+
+    def draw_cuts(self, cuts: Sequence[float], overview: pg.PlotItem) -> None:
+        """A line through every lane wherever the recording is not continuous."""
+        self._clear_cuts()
+        pen = pg.mkPen(theme.CUT_COLOR, width=1.5, style=QtCore.Qt.PenStyle.DashDotLine)
+        for plot in (overview, *(lane.plot for lane in self.stack.lanes.values())):
+            for t in cuts:
+                line = pg.InfiniteLine(t, angle=90, pen=pen)
+                line.setZValue(40)
+                plot.addItem(line, ignoreBounds=True)
+                self._cut_lines.append((plot, line))
 
     # ── Specialized lane layers ──────────────────────────────────────────
     def draw_states(self, analysis: A.Analysis) -> None:
@@ -421,6 +458,54 @@ class PlotRenderer:
                 )
             )
         lane.legend.set_footer(footer)
+
+    def _set_bands(self, key: str, spans: Sequence[Tuple[float, float]], color: str, alpha: int) -> None:
+        lane = self.stack.lanes["bpm"]
+        old = lane.items.pop(key, None)
+        if old is not None:
+            lane.plot.removeItem(old)
+        if spans:
+            item = lane.items[key] = BandsItem(*zip(*spans), color, alpha)
+            lane.plot.addItem(item, ignoreBounds=True)
+
+    def draw_trend(self, source: Optional[Tuple], marks: Marks = (), cuts: Sequence[float] = ()) -> None:
+        """Shade where the curve *source* (times, bpm, ...) is rising or falling, stronger where that was marked by
+        hand; None removes the shading."""
+        segments = bpm_trend(*source[:2], marks, cuts) if source is not None else ()
+        for trend, color in theme.TREND_COLORS.items():
+            for by_hand, suffix, alpha in ((False, "", theme.BAND_ALPHA), (True, "_hand", theme.TREND_HAND_ALPHA)):
+                spans = [(s.start, s.end) for s in segments if s.trend == trend and s.by_hand == by_hand]
+                self._set_bands(f"_trend_{trend}{suffix}", spans, color, alpha)
+
+    def draw_trend_preview(self, trend: str, region: Optional[Tuple[float, float]]) -> None:
+        """The stretch being marked by hand, while it is dragged out."""
+        color = theme.TREND_COLORS.get(trend, theme.TEXT_3)
+        self._set_bands("_trend_preview", [tuple(sorted(region))] if region else [], color, theme.TREND_HAND_ALPHA)
+
+    def draw_peak(self, source: Optional[Tuple], marks: Marks = (), cuts: Sequence[float] = ()) -> None:
+        """Mark the peak of the curve *source* (times, bpm, ...) and its two sides; None removes the mark."""
+        lane = self.stack.lanes["bpm"]
+        old = lane.items.pop("_peak", None)
+        if old is not None:
+            lane.plot.removeItem(old)
+        self.peak = bpm_peak(*source[:2], marks, cuts) if source is not None else None
+        if self.peak is None:
+            return
+        pen = pg.mkPen(theme.PEAK_COLOR, width=1.5, style=QtCore.Qt.PenStyle.DashLine)
+        line = pg.InfiniteLine(self.peak.time, angle=90, pen=pen)
+        for text, anchor in (("before the peak", (1.05, 0.5)), ("after the peak", (-0.05, 0.5))):
+            label = pg.InfLineLabel(line, text, position=0.08, color=theme.PEAK_COLOR,
+                                    fill=qcolor(theme.SURFACE_0, 215), anchors=[anchor, anchor])
+            label.setFont(theme.mono_font(8.5))
+        lane.items["_peak"] = line
+        lane.plot.addItem(line, ignoreBounds=True)
+
+    def peak_distance_text(self, at: float) -> str:
+        """How long before or after the marked peak *at* (seconds) is; empty when none is marked or a cut is between."""
+        if self.peak is None or not self.peak.reaches(at):
+            return ""
+        minutes, seconds = divmod(int(round(abs(at - self.peak.time))), 60)
+        return f"{minutes}:{seconds:02d} {'after' if at >= self.peak.time else 'before'} the peak"
 
     def visible_trace_names(self, analysis: A.Analysis) -> List[str]:
         out = []

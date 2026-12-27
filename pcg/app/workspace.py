@@ -9,6 +9,7 @@ Coordinates four dedicated subsystems:
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 import threading
 from typing import Dict, List, Optional, Tuple
@@ -19,16 +20,19 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from pcg import analysis as A
 from pcg import annotation as an
-from pcg import audio as pcg_audio, batch, context, export
+from pcg import audio as pcg_audio, batch, context, export, hrv_compare
 from pcg.clock import clock_text
 from pcg.engine import EngineConfig
+from pcg.engine.beat_timing import refine_beat_times
 from pcg.present import Trace
+from pcg.trend import PLATEAU
 
 from . import theme
 from .audio import SOURCE_FILTERED, Player
 from .chart import DEFAULT_BPM_RANGE, render_bpm_chart
 from .export_dialog import ExportDialog
 from .gain_editor import GainEditor
+from .hrv_overlay import HRV_RMSSD, HRV_SDNN
 from .issues_panel import IssuesPanel
 from .items import TimeAxis
 from .lane_stack import (
@@ -44,7 +48,9 @@ from .media_loader import ORIGINAL_ENVELOPE, RecordingMedia
 from .plot_renderer import (
     ANN_BPM,
     ANN_BPM_INSTANT,
+    BPM_PEAK,
     BPM_TRACE,
+    BPM_TREND,
     PSEUDO_TRACES,
     PlotRenderer,
     legend_label,
@@ -65,6 +71,7 @@ from .readout import (
 )
 from .recording_panel import RecordingPanel
 from .recovery_editor import RecoveryEditor
+from .trend_editor import KEYS as TREND_KEYS, TrendEditor
 from .state import AnalyzeWorker, AnnotationDoc, Settings, downloads_dir, reveal_in_folder
 from .summary import summary_html
 from .theme import qcolor
@@ -132,10 +139,38 @@ def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> bool:
     return dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
 
 
+def _calculate_hrv(spans, beats, signal, params, cuts):
+    """HRV figures of an Annotation's *spans*, or none for the *beats* of an Analysis, and the curves drawn over the
+    heart rate."""
+    figures = {}
+    if spans is not None:
+        times, trusted, error = beats = export.annotation_beats(spans, signal, cuts)
+        figures = export.hrv_figures(beats, params, cuts)
+    else:
+        (times, trusted), error = beats, None
+        if signal is not None:
+            times, error = refine_beat_times(signal.samples, signal.sample_rate, times, cuts)
+    if error is None:
+        error = np.full(len(times), np.inf)
+    drawn = hrv_compare.curves(
+        hrv_compare.sliding(times, trusted, error, EngineConfig.from_dict(params).metrics, cuts), cuts)
+    return figures, {HRV_RMSSD: drawn["rmssd"], HRV_SDNN: drawn["sdnn"]}
+
+
+def _read_hrv_signal(key: Tuple[str, str]):
+    """The audio of a (path, channel) that Annotation beats are timed on, or None if it cannot be read."""
+    try:
+        return pcg_audio.engine_signals(*key)[0][1]
+    except Exception:
+        logging.warning("Could not read %s to time the Annotation's beats", key[0], exc_info=True)
+        return None
+
+
 class Workspace(QtWidgets.QWidget):
     title_changed = QtCore.Signal(str)
     analyses_changed = QtCore.Signal()
     _fingerprint_ready = QtCore.Signal(int, str, str)  # open token, fingerprint, error
+    _label_hrv_ready = QtCore.Signal(object, object, object)  # job, AudioSignal, result of _calculate_hrv
 
     def __init__(self, settings: Settings, library: A.Library, parent=None):
         super().__init__(parent)
@@ -179,6 +214,11 @@ class Workspace(QtWidgets.QWidget):
         self._timer = QtCore.QTimer(self, interval=33, timeout=self._tick)
         self._timer.start()
         self._hrv_audio = (None, None)  # (recording and channel, their AudioSignal)
+        self._label_hrv = (None, {})  # (recording and channel, latest HRV figures from the labels)
+        self._hrv_curves = (None, {})  # (whose beats, the curves drawn over the heart rate)
+        self._hrv_job = None  # the calculation whose result is wanted
+        self._hrv_running = False
+        self._label_hrv_ready.connect(self._on_label_hrv)
         self._issues_timer = QtCore.QTimer(self, singleShot=True, interval=150, timeout=self._refresh_issues)
         self._bpm_held = False
         self._bpm_readout = CursorReadout(self.lanes["bpm"].widget.viewport())
@@ -335,6 +375,7 @@ class Workspace(QtWidgets.QWidget):
         # Editors & annotation status strip
         self.gain_editor = GainEditor(self)
         self.recovery_editor = RecoveryEditor(self)
+        self.trend_editor = TrendEditor(self)
         self.gain_editor.row.insertWidget(1, self.recovery_editor.add_btn)
         gain_row = QtWidgets.QHBoxLayout()
         gain_row.setContentsMargins(12, 0, 10, 0)
@@ -452,6 +493,7 @@ class Workspace(QtWidgets.QWidget):
         sc("Backspace", self.delete_point)
         sc("Escape", self.cancel_point_add)
         sc("F", self.relabel_span)
+        sc("C", self.toggle_cut)
         sc("A", self.replace_region_from_algorithm)
         sc("]", lambda: self.step_issue(+1))
         sc("[", lambda: self.step_issue(-1))
@@ -507,8 +549,11 @@ class Workspace(QtWidgets.QWidget):
                         self.paint_kind = None
                 elif self.isVisible() and not editing_metadata:
                     self.paint_kind = kind
+        elif t in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease) and ev.key() in TREND_KEYS:
+            return self.trend_editor.key_event(
+                ev, pressed=t == QtCore.QEvent.Type.KeyPress, enabled=self.isVisible() and not editing_metadata)
         elif t == QtCore.QEvent.Type.ApplicationDeactivate or (t == QtCore.QEvent.Type.Hide and obj in (self, viewport)):
-            self.paint_kind = None
+            self.paint_kind = self.trend_editor.held = None
             self.recovery_editor.hover_label.hide()
             self._bpm_held = False
             self._bpm_readout.hide()
@@ -521,9 +566,11 @@ class Workspace(QtWidgets.QWidget):
         if self.analysis is None or not vb.sceneBoundingRect().contains(scene_pos):
             self._bpm_readout.hide()
             return False
-        bpm = vb.mapSceneToView(scene_pos).y()
+        at = vb.mapSceneToView(scene_pos)
         QtWidgets.QToolTip.hideText()
-        self._bpm_readout.show_at(pos, f"{bpm:.4g} BPM")
+        distance = self.renderer.peak_distance_text(at.x())
+        lines = [f"{at.y():.4g} BPM", distance, self.renderer.hrv.text_at(at.x())]
+        self._bpm_readout.show_at(pos, "\n".join(line for line in lines if line))
         return True
 
     # ─────────────────────────────────────────────────────────────────────
@@ -550,6 +597,7 @@ class Workspace(QtWidgets.QWidget):
         self._issues_timer.stop()
         self.issues_panel.set_issues([], [])
         self.summary_text.clear()
+        self._hrv_job = None
         self.info_label.clear()
         self.algo_badge.hide()
         self.gate_badge.hide()
@@ -585,6 +633,7 @@ class Workspace(QtWidgets.QWidget):
         # runs off the UI thread and the rest of the open continues in _on_fingerprint_ready.
         self._pending_analysis_path = analysis_path
         self._identifying = True
+        self.trend_editor.load_recording()
         self.recovery_editor.load_recording()  # blank the previous recording's markers and metadata
         self.recording_panel.load_recording()
         self._clear_plots()
@@ -604,6 +653,38 @@ class Workspace(QtWidgets.QWidget):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _is_open(self, path: str) -> bool:
+        return bool(self.path) and Path(path).resolve() == Path(self.path).resolve()
+
+    def release_recording(self, path: str) -> None:
+        """Close the video of *path* if it is shown: Windows cannot rename a file that is open."""
+        if self._is_open(path):
+            self.video_window.set_recording(None)
+
+    def recording_renamed(self, old: str, new: str) -> None:
+        """Follow the open recording to its new name, or reopen its video if the rename failed (*old* == *new*)."""
+        if not self._is_open(old):
+            return
+        before, self.path = self.path, str(Path(new).resolve())
+        if self.video_btn.isChecked():
+            self.video_window.set_recording(self.path)
+        if self.path == before:
+            return
+        for labels, moved in an.renamed_sidecars(before, self.path):
+            if self.doc is not None and self.doc.path == labels and not labels.exists():
+                self.doc.path = moved
+        if self._range_target is not None:
+            self._range_target = replace(self._range_target, path=self.path)
+        for name in ("_hrv_audio", "_label_hrv"):  # both are (key, value), with the path first in the key
+            key, value = getattr(self, name)
+            if key and key[0] == before:
+                setattr(self, name, ((self.path, *key[1:]), value))
+        self.name_label.setText(Path(self.path).name)
+        self._update_annotation_status()
+        self._emit_title()
+        if self.analysis is not None:
+            self._update_header()
+
     def _on_fingerprint_ready(self, token: int, fingerprint: str, error: str) -> None:
         if token != self._open_token:
             return  # another recording was opened meanwhile
@@ -618,6 +699,7 @@ class Workspace(QtWidgets.QWidget):
 
     def _finish_open(self, fingerprint: str, analysis_path: Optional[str]) -> None:
         self.fingerprint = fingerprint
+        self.trend_editor.load_recording()
         self.recovery_editor.load_recording()
         self.recording_panel.load_recording()
         self._update_annotation_status()
@@ -642,6 +724,8 @@ class Workspace(QtWidgets.QWidget):
         )
         if self.doc is None:
             self._open_annotation_for_recording()
+        else:
+            self.doc.reseed(self.algo_spans)
         self._rebuild_plots()
         dur = self.analysis.duration_sec
         self.lane_stack.set_x_limits(dur)
@@ -728,6 +812,7 @@ class Workspace(QtWidgets.QWidget):
         self.renderer.fill_legends()
         self.lane_stack.restore_y(self.fingerprint)
         self._update_bpm_extremes()
+        self._update_trend()
 
     def _sync_stage_chips(self) -> None:
         extra = [
@@ -756,23 +841,49 @@ class Workspace(QtWidgets.QWidget):
             self.renderer.set_peaks_shown(self.analysis, name, shown)
         elif name in (ANN_BPM, ANN_BPM_INSTANT):
             self.renderer.set_ann_bpm_shown(name, shown)
+        elif name in (HRV_RMSSD, HRV_SDNN):
+            self.renderer.hrv.show(name, self.renderer.styles[name], shown)
+        elif name in (BPM_TREND, BPM_PEAK):
+            pass  # drawn below, from whichever curve is shown
         else:
             t = self.analysis.trace(name)
             if t is not None:
                 self.renderer.set_trace_shown(t, shown)
         if name in (BPM_TRACE, ANN_BPM):
             self._update_bpm_extremes()
+        if name in (BPM_TRACE, ANN_BPM, BPM_TREND, BPM_PEAK):
+            self._update_trend()
 
     def _bpm_extreme_source(self) -> Optional[Tuple[np.ndarray, np.ndarray, str, str]]:
         return self.renderer.bpm_extreme_source(self.analysis)
 
     def _recovery_source(self) -> Optional[Tuple[np.ndarray, np.ndarray, str, str]]:
-        """The curve recovery is measured on: uncertain stretches count, or a brief one would end the recovery."""
+        """The curve recovery and trend are measured on: uncertain stretches count, or a brief one would end the recovery."""
         src = self._bpm_extreme_source()
         uncertain = export.uncertain_bpm_series(self.analysis) if src is not None and not src[3] else None
         if uncertain is None:
             return src
         return (src[0], np.where(np.isfinite(src[1]), src[1], uncertain[1]), *src[2:])
+
+    def _update_trend(self) -> None:
+        def source(name):
+            shown = self.analysis is not None and name in self.renderer.metas and self._wanted(name)
+            return self._recovery_source() if shown else None
+
+        marks = self.recording_panel.trend_marks()
+        for name, draw in ((BPM_TREND, self.renderer.draw_trend), (BPM_PEAK, self.renderer.draw_peak)):
+            src = source(name)
+            from_labels = src is not None and src[3]
+            cuts = () if src is None else self.doc.cuts if from_labels else self.analysis.cuts
+            draw(src, marks, cuts)
+
+    def show_trace(self, name: str) -> None:
+        """Redraw a trace, turning it on in the legend if it was off."""
+        if name in self.renderer.metas and not self._wanted(name):
+            self._on_legend_toggled(name, True)
+            self.renderer.fill_legends()
+        else:
+            self._show(name, True)
 
     def _update_bpm_extremes(self) -> None:
         if self.analysis is None:
@@ -795,6 +906,8 @@ class Workspace(QtWidgets.QWidget):
         self.trace_vis[name] = on
         self.settings.set_trace_visibility(self.trace_vis)
         self._show(name, on)
+        if on and name in (HRV_RMSSD, HRV_SDNN):
+            self._refresh_summary()  # it may not have been calculated
         if name == ORIGINAL_ENVELOPE and not self.lane_stack.is_y_manual("signal"):
             self.lane_stack.auto_y("signal")
 
@@ -1023,7 +1136,7 @@ class Workspace(QtWidgets.QWidget):
             QtWidgets.QToolTip.hideText()
             self.recovery_editor.show_hover(scene_pos, recovery_tip)
             return
-        text = hover_text_for(
+        text = self._cut_hover_text(vb, pt.x()) or hover_text_for(
             lane,
             vb,
             pt.x(),
@@ -1042,6 +1155,10 @@ class Workspace(QtWidgets.QWidget):
             QtWidgets.QToolTip.showText(gpos + QtCore.QPoint(14, 10), text, view)
         else:
             QtWidgets.QToolTip.hideText()
+
+    def _cut_hover_text(self, vb: pg.ViewBox, x: float) -> str:
+        near = [t for t in (self.doc.cuts if self.doc else ()) if abs(t - x) <= 3 * self._sec_per_px(vb)]
+        return f"Cut at {clock_text(near[0])}\nThe two sides are analyzed as separate recordings" if near else ""
 
     # ─────────────────────────────────────────────────────────────────────
     # Annotation lifecycle & editing
@@ -1076,7 +1193,9 @@ class Workspace(QtWidgets.QWidget):
             count = len(doc.spans)
             text, tone = ("Labels loaded", "success") if count else ("Empty annotation", "warning")
             source = doc.path.name if doc.path else "Annotation"
-            detail = f"{count:,} {'label' if count == 1 else 'labels'} · {source}"
+            cuts = len(doc.cuts)
+            cut_text = f", {cuts:,} {'cut' if cuts == 1 else 'cuts'}" if cuts else ""
+            detail = f"{count:,} {'label' if count == 1 else 'labels'}{cut_text} · {source}"
             tip = str(doc.path) if doc.path else detail
         badge = self.annotation_badge
         badge.setText(text)
@@ -1115,7 +1234,7 @@ class Workspace(QtWidgets.QWidget):
             )
             if r != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
-            ann = an.Annotation(self.fingerprint, ann.duration_sec, ann.filename_hint, ann.spans)
+            ann = replace(ann, fingerprint=self.fingerprint)
             target = None  # a borrowed copy: saving must not replace the other recording's labels
         self._set_doc(AnnotationDoc(ann, target, draft=False))
         self.settings.last_annotation_folder = folder
@@ -1147,6 +1266,19 @@ class Workspace(QtWidgets.QWidget):
             self.selected = None
             self.doc.apply(lambda s: an.relabel(s, target))
 
+    def toggle_cut(self) -> None:
+        """Mark that the recording is not continuous at the playhead, or remove the cut that is there."""
+        if self.doc is None or self.analysis is None:
+            return
+        before, t = self.doc.cuts, self.player.position
+        reach = 6 * self._sec_per_px(self.lanes["states"].plot.getViewBox())
+        if not self.doc.apply_cuts(lambda cuts: an.toggle_cut(cuts, t, self.doc.ann.duration_sec, reach)):
+            self.status.setText("Move the playhead to the cut first, then press C.")
+            return
+        at = (set(before) ^ set(self.doc.cuts)).pop()
+        self.status.setText(
+            f"{'Removed the cut' if at in before else 'Cut'} at {clock_text(at)}. Ctrl+R to re-run; Ctrl+S to save.")
+
     def flip_at_playhead(self) -> None:
         if self.doc is not None:
             t = self.player.position
@@ -1162,11 +1294,15 @@ class Workspace(QtWidgets.QWidget):
         self.doc.apply(lambda s: an.replace_region(s, a, b, self.algo_spans))
 
     def undo(self) -> None:
+        if self.trend_editor.undo():
+            return
         if self.doc:
             self.selected = None
             self.doc.undo()
 
     def redo(self) -> None:
+        if self.trend_editor.redo():
+            return
         if self.doc:
             self.selected = None
             self.doc.redo()
@@ -1179,9 +1315,13 @@ class Workspace(QtWidgets.QWidget):
         if self.selected is not None and self.selected not in self.doc.spans:
             self.selected = None
         self._draw_annotation()
-        t, instant, smooth = export.annotation_bpm_series(self.doc.spans, self.analysis.params)
+        self.renderer.draw_cuts(self.doc.cuts, self.overview)
+        self.analysis.compare_cuts(self.doc.cuts)
+        self._update_stale_badge()
+        t, instant, smooth = export.annotation_bpm_series(self.doc.spans, self.analysis.params, self.doc.cuts)
         self.renderer.update_ann_bpm_data(t, instant, smooth)
         self._update_bpm_extremes()
+        self._update_trend()
         self._issues_timer.start()
         self._emit_title()
 
@@ -1240,20 +1380,94 @@ class Workspace(QtWidgets.QWidget):
         """The audio that Annotation beats are timed on, or None if it cannot be read."""
         key = (self.path, self.analysis.channel)
         if self._hrv_audio[0] != key:
-            try:
-                signal = pcg_audio.engine_signals(*key)[0][1]
-            except Exception:
-                logging.warning("Could not read %s to time the Annotation's beats", self.path, exc_info=True)
-                signal = None
-            self._hrv_audio = (key, signal)
+            self._hrv_audio = (key, _read_hrv_signal(key))
         return self._hrv_audio[1]
 
     def _refresh_summary(self) -> None:
-        """HRV comes from the Annotation once it is loaded from a file or edited, else from the Analysis."""
-        hrv = None
-        if self.doc is not None and (self.doc.dirty or not self.doc.draft):
-            hrv = export.annotation_hrv(self.doc.spans, self._hrv_signal(), self.analysis.params)
-        self.summary_text.setHtml(summary_html(self.analysis, self.path, hrv))
+        """HRV comes from the Annotation once it is loaded from a file or edited, else from the Analysis.
+
+        Timing every labelled beat takes seconds, so it runs in the background and the last figures stay until then.
+        """
+        key = (self.path, self.analysis.channel)
+        source = self._hrv_source()
+        if self._labels_count():
+            self._hrv_job = (source, key, self.doc.spans, None, self.analysis.params, self.doc.cuts)
+        else:
+            wanted = any(n in self.renderer.metas and self._wanted(n) for n in (HRV_RMSSD, HRV_SDNN)) or any(
+                m.trend == PLATEAU for m in self.recording_panel.trend_marks())
+            self._hrv_job = None
+            if wanted and self._hrv_curves[0] != source:
+                a = self.analysis
+                self._hrv_job = (source, key, None, hrv_compare.analysis_beats(a), a.params, a.cuts)
+        self.renderer.hrv.set_curves(self._hrv_curves[1] if self._hrv_curves[0] == source else {})
+        self.show_summary()
+        self._start_label_hrv()
+
+    def _labels_count(self) -> bool:
+        """Whether HRV comes from the Annotation: once it is loaded from a file or edited."""
+        return self.doc is not None and (self.doc.dirty or not self.doc.draft)
+
+    def _hrv_source(self) -> Tuple[str, str, str]:
+        """Whose beats the HRV curves are to be made of."""
+        return self.fingerprint, self.analysis.channel, "labels" if self._labels_count() else self.analysis.created
+
+    def trend_marks_changed(self) -> None:
+        if self._hrv_curves[0] == self._hrv_source():
+            self.show_summary()
+        else:
+            self._refresh_summary()
+
+    def show_summary(self) -> None:
+        """Fill the summary panel with the figures at hand, without timing beats again."""
+        marks = self.recording_panel.trend_marks()
+        drawn = self._hrv_curves[1] if self._hrv_curves[0] == self._hrv_source() else {}
+        curves = drawn.get(HRV_RMSSD), drawn.get(HRV_SDNN)
+        if not self._labels_count():
+            plateaus = export.plateau_hrv(self.analysis, marks, *curves)
+            self.summary_text.setHtml(summary_html(self.analysis, self.path, plateaus=plateaus))
+            return
+        key = (self.path, self.analysis.channel)
+        hrv = self._label_hrv[1] if self._label_hrv[0] == key else {}
+        plateaus = export.plateau_hrv(self.analysis, marks, *curves, self.doc.spans, self.doc.cuts)
+        self.summary_text.setHtml(summary_html(
+            self.analysis, self.path, hrv, updating=self._hrv_job is not None, plateaus=plateaus))
+
+    def _start_label_hrv(self) -> None:
+        """Run the wanted calculation, one at a time: edits made meanwhile are covered by the next one."""
+        if self._hrv_running or self._hrv_job is None:
+            return
+        self._hrv_running = True
+        job = self._hrv_job
+        cached = self._hrv_audio
+
+        def work() -> None:
+            _, key, spans, beats, params, cuts = job
+            signal, hrv = None, ({}, {})
+            try:
+                signal = cached[1] if cached[0] == key else _read_hrv_signal(key)
+                hrv = _calculate_hrv(spans, beats, signal, params, cuts)
+            except Exception:
+                logging.warning("Could not calculate HRV of %s", key[0], exc_info=True)
+            try:
+                self._label_hrv_ready.emit(job, signal, hrv)
+            except RuntimeError:  # the window was closed meanwhile
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_label_hrv(self, job, signal, hrv) -> None:
+        self._hrv_running = False
+        if job is not self._hrv_job:
+            self._start_label_hrv()
+            return
+        self._hrv_job = None
+        source, key, spans = job[:3]
+        self._hrv_audio = (key, signal)
+        if spans is not None:
+            self._label_hrv = (key, hrv[0])
+        self._hrv_curves = (source, hrv[1])
+        self.renderer.hrv.set_curves(hrv[1])
+        self.show_summary()
 
     def _jump_to_issue(self, a: float, b: float, message: str) -> None:
         self.center_on(a, b)
@@ -1277,9 +1491,13 @@ class Workspace(QtWidgets.QWidget):
         self.info_label.setText("  ·  ".join(parts))
         self.gate_badge.setVisible(bool(gate.get("failed")))
         self.gate_badge.setToolTip("; ".join(gate.get("reasons") or []))
-        self.stale_badge.setVisible(bool(a.stale_reasons))
-        self.stale_badge.setToolTip("\n".join(a.stale_reasons) + "\nCtrl+R to re-run" if a.stale_reasons else "")
+        self._update_stale_badge()
         self._refresh_summary()
+
+    def _update_stale_badge(self) -> None:
+        reasons = self.analysis.stale_reasons
+        self.stale_badge.setVisible(bool(reasons))
+        self.stale_badge.setToolTip("\n".join(reasons) + "\nCtrl+R to re-run" if reasons else "")
 
     # ─────────────────────────────────────────────────────────────────────
     # Background analysis workers, context copy, and export
@@ -1296,6 +1514,7 @@ class Workspace(QtWidgets.QWidget):
             self.path, str(self.library.root),
             channel=a.channel if a else pcg_audio.CHANNEL_MIXED,
             start_sec=float(rs.get("analysis_start_sec", 0.0)),
+            cuts=self.doc.cuts if self.doc is not None else None,
         )
         self.progress_label.setText("Analyzing…")
         self.cancel_btn.show()
@@ -1323,6 +1542,7 @@ class Workspace(QtWidgets.QWidget):
         self.range_worker.start_range(
             self.path, a, b,
             channel=self.analysis.channel if self.analysis else pcg_audio.CHANNEL_MIXED,
+            cuts=self.doc.cuts,
         )
         self.progress_label.setText("Re-analyzing selection…")
         self.cancel_btn.show()
@@ -1425,6 +1645,7 @@ class Workspace(QtWidgets.QWidget):
                     source="annotation" if use_ann else "analysis",
                     annotation_spans=doc.spans if use_ann else None,
                     signal=self._hrv_signal() if use_ann else None,
+                    cuts=doc.cuts if use_ann else (),
                 )
             except ValueError as exc:
                 raise OSError(str(exc)) from exc
@@ -1437,6 +1658,7 @@ class Workspace(QtWidgets.QWidget):
                     source="annotation" if use_ann else "analysis",
                     annotation_spans=doc.spans if use_ann else None,
                     smoothed=(fmt == "chart"),
+                    cuts=doc.cuts if use_ann else (),
                 )
             except ValueError as exc:
                 raise OSError(str(exc)) from exc

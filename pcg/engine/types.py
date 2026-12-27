@@ -99,6 +99,7 @@ class ConditionedSignal:
     frame_rate: int = 100
     noise_segments: Tuple[NoiseSegment, ...] = ()
     detected_hum_hz: Optional[float] = None
+    cuts: Tuple[float, ...] = ()  # seconds at which the recording is not continuous
 
     @property
     def envelope(self) -> np.ndarray:

@@ -3,6 +3,7 @@
     analyze  PATHS...                          run the engine, store Analyses in the library
     reanalyze-range RECORDING --from S --to S  rerun a selection, return labels as JSON
     query    PATHS...                          heart rate per Recording as JSON or CSV, for agents
+    compare-hrv PATHS...                       HRV of rises, falls and plateaus at the same BPM, for agents
     inspect  RECORDING --from S --to S         text dump of a window
     export   RECORDING ...                     BPM CSV / beat-interval CSV / chart / summary
     rename   PATHS...                          write each recording's BPM into its filename
@@ -16,10 +17,11 @@ import logging
 from pathlib import Path
 import re
 import sys
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
-from pcg import analysis, annotation, audio, batch, context, export, query
-from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv, write_rr_csv
+from pcg import analysis, annotation, audio, batch, context, export, hrv_compare, query, recording_metadata
+from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv, write_rr_csv, write_trend_csv
+from pcg.trend import bpm_peak, bpm_trend
 
 
 def _utf8_stdio() -> None:
@@ -39,7 +41,9 @@ def open_latest(path: str, lib: analysis.Library, channel: Optional[str] = None)
     found = lib.latest(fp, channel)
     if found is None:
         raise SystemExit(f"no Analysis for {Path(path).name} — run `python -m pcg analyze` first")
-    return lib.open(found)
+    a = lib.open(found)
+    a.compare_cuts(annotation.cuts_for_recording(path, fp))
+    return a
 
 
 def cmd_analyze(args) -> int:
@@ -49,7 +53,7 @@ def cmd_analyze(args) -> int:
         print("no audio files found", file=sys.stderr)
         return 1
     settings = batch.RunSettings(channel=args.channel, jobs=args.jobs)
-    jobs = [batch.Job(str(p), args.start) for p in paths]
+    jobs = [batch.Job(str(p), args.start, args.cuts) for p in paths]
 
     def on_progress(path: str, msg: str) -> None:
         if args.progress_json:
@@ -82,6 +86,25 @@ def cmd_analyze(args) -> int:
     return 1 if failed else 0
 
 
+def _selected(args) -> Optional[List[Path]]:
+    """The recordings that *paths* and --match select, or None if either is wrong."""
+    if args.paths == ["-"] and hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8-sig")
+    names = [x.strip() for x in sys.stdin if x.strip()] if args.paths == ["-"] else args.paths
+    missing = [p for p in names if not Path(p).exists()]
+    if missing:
+        print(f"error: no such file or folder: {', '.join(missing)}", file=sys.stderr)
+        return None
+    try:
+        paths = query.select(names, args.match or ())
+    except re.error as exc:
+        print(f"error: --match is not a valid regular expression: {exc}", file=sys.stderr)
+        return None
+    if not paths:
+        print("warning: no recordings selected", file=sys.stderr)
+    return paths
+
+
 def cmd_query(args) -> int:
     """Results go to stdout and everything else to stderr, so stdout always parses."""
     if args.top is not None and args.top < 1:
@@ -91,20 +114,9 @@ def cmd_query(args) -> int:
     if not args.t_from >= 0 or (args.t_to is not None and not args.t_to > args.t_from):
         print("error: --from must be 0 or more, and --to must be later than --from", file=sys.stderr)
         return 2
-    if args.paths == ["-"] and hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8-sig")
-    names = [x.strip() for x in sys.stdin if x.strip()] if args.paths == ["-"] else args.paths
-    missing = [p for p in names if not Path(p).exists()]
-    if missing:
-        print(f"error: no such file or folder: {', '.join(missing)}", file=sys.stderr)
+    paths = _selected(args)
+    if paths is None:
         return 2
-    try:
-        paths = query.select(names, args.match or ())
-    except re.error as exc:
-        print(f"error: --match is not a valid regular expression: {exc}", file=sys.stderr)
-        return 2
-    if not paths:
-        print("warning: no recordings selected", file=sys.stderr)
     done = 0
 
     def on_done(r: batch.JobResult) -> None:
@@ -117,6 +129,16 @@ def cmd_query(args) -> int:
         analyze=args.analyze, jobs=args.jobs, on_done=on_done,
     )
     query.write(query.document(records, (args.t_from, args.t_to), args.top), args.format, sys.stdout)
+    return 1 if any(r["status"] == "error" for r in records) else 0
+
+
+def cmd_compare_hrv(args) -> int:
+    """Results go to stdout and everything else to stderr, like ``query``."""
+    paths = _selected(args)
+    if paths is None:
+        return 2
+    records = hrv_compare.run(paths, _library(args), source=args.source, jobs=args.jobs)
+    hrv_compare.write(hrv_compare.document(records), args.format, sys.stdout)
     return 1 if any(r["status"] == "error" for r in records) else 0
 
 
@@ -146,9 +168,14 @@ def cmd_reanalyze_range(args) -> int:
             print(json.dumps({"progress": message}), flush=True)
 
     try:
+        cuts = args.cuts
+        if cuts is None:
+            labelled = any(Path(args.recording).parent.glob(f"*{annotation.SUFFIX}"))  # else no need to hash the audio
+            cuts = annotation.cuts_for_recording(
+                args.recording, _library(args).fingerprints.get(args.recording)) if labelled else ()
         result = run_range(
             args.recording, args.t_from, args.t_to,
-            channel=args.channel, context_sec=args.context, progress=progress,
+            channel=args.channel, context_sec=args.context, progress=progress, cuts=cuts,
         )
     except Exception as exc:
         if args.progress_json:
@@ -161,17 +188,18 @@ def cmd_reanalyze_range(args) -> int:
     return 0
 
 
-def _load_annotation_spans(recording_path: str, a: analysis.Analysis) -> annotation.Spans:
+def _load_annotation(recording_path: str, a: analysis.Analysis) -> annotation.Annotation:
     found = annotation.find_for_recording(recording_path, a.fingerprint)
     if not found:
         raise SystemExit("no Annotation found next to the recording")
-    return annotation.load(found).spans
+    return annotation.load(found)
 
 
 def _bpm_series(args, a: analysis.Analysis, *, smoothed: bool = False):
-    spans = _load_annotation_spans(args.recording, a) if args.source == "annotation" else None
+    ann = _load_annotation(args.recording, a) if args.source == "annotation" else None
     try:
-        return export.resolve_bpm_series(a, source=args.source, annotation_spans=spans, smoothed=smoothed)
+        return export.resolve_bpm_series(
+            a, source=args.source, annotation_spans=ann and ann.spans, smoothed=smoothed, cuts=ann.cuts if ann else ())
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -188,21 +216,33 @@ def cmd_export(args) -> int:
         write_bpm_csv(Path(args.bpm_csv), t, b, header)
         print(f"wrote {args.bpm_csv}")
     if args.rr_csv:
-        annotated = args.source == "annotation"
+        ann = _load_annotation(args.recording, a) if args.source == "annotation" else None
         try:
             t, rr, used = export.resolve_rr_series(
                 a, source=args.source,
-                annotation_spans=_load_annotation_spans(args.recording, a) if annotated else None,
-                signal=_signal(args, a) if annotated else None,
+                annotation_spans=ann and ann.spans,
+                signal=_signal(args, a) if ann else None,
+                cuts=ann.cuts if ann else (),
             )
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
         write_rr_csv(Path(args.rr_csv), t, rr, used)
         print(f"wrote {args.rr_csv}")
+    if args.trend_csv:
+        ann = _load_annotation(args.recording, a) if args.source == "annotation" else None
+        cuts = ann.cuts if ann else a.cuts
+        curve = export.full_bpm_series(a, ann and ann.spans, cuts)
+        try:
+            marks = recording_metadata.trend_marks(recording_metadata.load(lib.root, a.fingerprint))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"cannot read the rises and falls marked by hand: {exc}") from exc
+        write_trend_csv(Path(args.trend_csv), bpm_trend(*curve, marks, cuts), bpm_peak(*curve, marks, cuts))
+        print(f"wrote {args.trend_csv}")
     if args.summary:
         hrv = None
         if args.source == "annotation":
-            hrv = export.annotation_hrv(_load_annotation_spans(args.recording, a), _signal(args, a), a.params)
+            ann = _load_annotation(args.recording, a)
+            hrv = export.annotation_hrv(ann.spans, _signal(args, a), a.params, ann.cuts)
         Path(args.summary).write_text(summary_text(a, hrv), encoding="utf-8")
         print(f"wrote {args.summary}")
     if args.chart:
@@ -239,7 +279,16 @@ def cmd_app(args) -> int:
     return app_main(list(args.paths), library=args.library, analyze=args.analyze)
 
 
-COMMANDS = ("analyze", "reanalyze-range", "query", "inspect", "export", "rename", "app")
+COMMANDS = ("analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "rename", "app")
+
+
+def _cut_times(text: str) -> Tuple[float, ...]:
+    return tuple(float(t) for t in text.split(",") if t.strip())
+
+
+def _add_cuts(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--cuts", type=_cut_times, default=None, metavar="SEC,SEC",
+                   help="where the recording is not continuous; by default the cuts marked in its Annotation")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -254,6 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("paths", nargs="+")
     p.add_argument("--channel", choices=audio.CHANNEL_MODES, default=audio.CHANNEL_MIXED)
     p.add_argument("--start", type=float, default=0.0)
+    _add_cuts(p)
     p.add_argument("-j", "--jobs", type=int, default=1)
     p.add_argument("--rename", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -266,6 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", dest="t_to", type=float, required=True)
     p.add_argument("--channel", choices=("mixed", "left", "right"), default="mixed")
     p.add_argument("--context", type=float, default=15.0)
+    _add_cuts(p)
     p.add_argument("--progress-json", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_reanalyze_range)
 
@@ -289,6 +340,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=("json", "csv"), default="json")
     p.set_defaults(func=cmd_query)
 
+    p = sub.add_parser(
+        "compare-hrv", help="HRV of rises, falls and plateaus at the same BPM, as JSON or CSV",
+        description="Compare RMSSD between the rises, falls and plateaus of each recording, using only heart rates that "
+        "both sides have. Marks made by hand in the app override the automatic ones. Reads existing results; run "
+        "`analyze` first on recordings with status 'not_analyzed'. Exit codes as for `query`.",
+    )
+    p.add_argument("paths", nargs="+", help="recordings or folders (searched recursively); '-' reads them from stdin")
+    p.add_argument("--match", metavar="REGEX", action="append", help="as for `query`")
+    p.add_argument("-j", "--jobs", type=int, default=1, help="recordings to process at once")
+    p.add_argument("--source", choices=query.SOURCES, default="auto")
+    p.add_argument("--format", choices=("json", "csv"), default="json", help="csv has one row per comparison")
+    p.set_defaults(func=cmd_compare_hrv)
+
     p = sub.add_parser("inspect", help="text dump of a time window")
     p.add_argument("recording")
     p.add_argument("--from", dest="t_from", type=float, required=True)
@@ -301,6 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("recording")
     p.add_argument("--bpm-csv")
     p.add_argument("--rr-csv", help="one row per S1-S1 interval, in ms, for HRV tools")
+    p.add_argument("--trend-csv", help="where the heart rate rises, stays level and falls, and your plateaus, before and after the peak")
     p.add_argument("--source", choices=("analysis", "annotation"), default="analysis")
     p.add_argument("--summary")
     p.add_argument("--chart")

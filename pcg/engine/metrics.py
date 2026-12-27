@@ -6,7 +6,7 @@ Computes instantaneous & smoothed BPM, the recovery window, and windowed/global 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.ndimage import median_filter
@@ -18,7 +18,10 @@ from .math_utils import (
     dense_time_grid,
     gaussian_kernel_smooth,
     median_mad_mask_windowed,
+    piece_index,
+    piece_slices,
     rasterize_linear,
+    spans_cut,
 )
 from .types import MetricsResult, WindowedHrv
 
@@ -37,10 +40,12 @@ class _RrSeries:
     end: np.ndarray
     rr_ms: np.ndarray
     valid: np.ndarray
+    timed: np.ndarray  # both ends timed finely enough to compare with the next interval
 
 
 def _rr_series(
     s1_peaks: np.ndarray, sample_rate: int, cfg: MetricsConfig, trusted: Optional[np.ndarray] = None,
+    timing_error: Optional[np.ndarray] = None,
 ) -> _RrSeries:
     """Mark intervals usable for HRV: plausible length, close to the local median, and *trusted*.
 
@@ -57,7 +62,24 @@ def _rr_series(
         valid[idx] = np.abs(rr[idx] - local) <= cfg.hrv_max_rr_deviation * local
     if trusted is not None:
         valid &= np.asarray(trusted, dtype=bool)
-    return _RrSeries(start=t[:-1], end=t[1:], rr_ms=rr * 1000.0, valid=valid)
+    timed = np.ones(len(rr), dtype=bool)
+    if timing_error is not None:
+        fine = np.asarray(timing_error) <= cfg.hrv_max_timing_error_sec
+        timed = fine[:-1] & fine[1:]
+    return _RrSeries(start=t[:-1], end=t[1:], rr_ms=rr * 1000.0, valid=valid, timed=timed)
+
+
+def _successive_differences(rr: _RrSeries, inside: slice, cfg: MetricsConfig) -> np.ndarray:
+    """Beat-to-beat changes (ms) between neighbouring valid, well-timed intervals; empty if too few are well timed.
+
+    Mistiming one beat changes three of them, by up to twice the error, which exceeds the real change in exercise.
+    """
+    valid, timed = rr.valid[inside], rr.timed[inside]
+    pairs = valid[:-1] & valid[1:]
+    fine = pairs & timed[:-1] & timed[1:]
+    if fine.sum() < cfg.hrv_min_timed_fraction * pairs.sum():
+        return np.empty(0)
+    return np.diff(rr.rr_ms[inside])[fine]
 
 
 def _segment(rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsConfig) -> Optional[slice]:
@@ -114,13 +136,17 @@ def _time_domain(rr: _RrSeries, cfg: MetricsConfig) -> Dict[str, float]:
         inside = _segment(rr, first + k * length, length + 1e-9, cfg)
         if inside is None:
             continue
-        ok, ms = rr.valid[inside], rr.rr_ms[inside]
-        diffs = np.diff(ms)[ok[:-1] & ok[1:]]
+        ms = rr.rr_ms[inside][rr.valid[inside]]
+        rows.append({"mean_rr_ms": np.mean(ms), "sdnn_ms": np.std(ms)})
+        diffs = _successive_differences(rr, inside, cfg)
         if len(diffs):
-            rows.append((np.mean(ms[ok]), np.std(ms[ok]), np.sqrt(np.mean(diffs**2)), 100.0 * np.mean(np.abs(diffs) > 50.0 + 1e-6)))
-    if not rows:
-        return {}
-    return dict(zip(("mean_rr_ms", "sdnn_ms", "rmssd_ms", "pnn50_pct"), np.mean(rows, axis=0).tolist()))
+            rows[-1].update(rmssd_ms=np.sqrt(np.mean(diffs**2)), pnn50_pct=100.0 * np.mean(np.abs(diffs) > 50.0 + 1e-6))
+    out = {}
+    for key in ("mean_rr_ms", "sdnn_ms", "rmssd_ms", "pnn50_pct"):
+        values = [row[key] for row in rows if key in row]
+        if values:
+            out[key] = float(np.mean(values))
+    return out
 
 
 def _empty_hrv() -> WindowedHrv:
@@ -133,6 +159,7 @@ def calculate_windowed_hrv(
     sample_rate: int,
     cfg: MetricsConfig = MetricsConfig(),
     trusted: Optional[np.ndarray] = None,
+    timing_error: Optional[np.ndarray] = None,
 ) -> WindowedHrv:
     """Sliding HRV; windows without enough clean intervals are NaN rather than misleading."""
     win = int(cfg.hrv_window_size_beats)
@@ -140,7 +167,7 @@ def calculate_windowed_hrv(
     if len(s1_peaks) <= win or sample_rate <= 0:
         return _empty_hrv()
 
-    rr = _rr_series(s1_peaks, sample_rate, cfg, trusted)
+    rr = _rr_series(s1_peaks, sample_rate, cfg, trusted, timing_error)
     starts = np.arange(0, len(rr.rr_ms) - win + 1, step)
     # LF needs about two minutes of data, far longer than the beat window at exercise heart rates.
     freq_sec = float(cfg.hrv_frequency_window_sec)
@@ -153,8 +180,7 @@ def calculate_windowed_hrv(
         if np.mean(ok) >= cfg.hrv_min_valid_fraction:
             w_ms = rr.rr_ms[i : i + win]
             mean_ms = float(np.mean(w_ms[ok]))
-            # Only differences between two neighbouring valid intervals are beat-to-beat changes.
-            diffs = np.diff(w_ms)[ok[:-1] & ok[1:]]
+            diffs = _successive_differences(rr, slice(i, i + win), cfg)
             sdnn[n] = float(np.std(w_ms[ok]))
             bpm[n] = 60000.0 / mean_ms
             if len(diffs):
@@ -166,7 +192,7 @@ def calculate_windowed_hrv(
                 ratio[n] = _ratio(lf[n], hf[n])
 
     has_freq = bool(np.any(np.isfinite(lf)))
-    if not has_freq and not np.any(np.isfinite(rmssdc)):
+    if not has_freq and not np.any(np.isfinite(sdnn)):
         return _empty_hrv()
     return WindowedHrv(
         time=times,
@@ -205,32 +231,102 @@ def calculate_global_hrv_frequency(
 
 def usable_intervals(
     beat_times: np.ndarray, cfg: MetricsConfig = MetricsConfig(), trusted: Optional[np.ndarray] = None,
+    cuts: Sequence[float] = (),
 ) -> np.ndarray:
-    """Which of the intervals between *beat_times* (seconds) HRV counts."""
-    return _rr_series(beat_times, 1, cfg, trusted).valid
+    """Which of the intervals between *beat_times* (seconds) HRV counts; none across a cut."""
+    used = np.zeros(max(0, len(beat_times) - 1), dtype=bool)
+    for beats in piece_slices(beat_times, cuts):
+        between = slice(beats.start, beats.stop - 1)
+        part = None if trusted is None else trusted[between]
+        used[between] = _rr_series(beat_times[beats], 1, cfg, part).valid
+    return used
 
 
 def calculate_hrv(
     beat_times: np.ndarray,
     cfg: MetricsConfig = MetricsConfig(),
     trusted: Optional[np.ndarray] = None,
+    timing_error: Optional[np.ndarray] = None,
+    cuts: Sequence[float] = (),
 ) -> Tuple[WindowedHrv, Optional[Dict[str, float]], Dict[str, float]]:
     """Sliding series, whole-recording band powers and summary figures from S1 times in seconds.
 
     *trusted* holds one flag per interval; an untrusted one is left out like a missed beat.
+    *timing_error* holds the expected error of each time in seconds (see ``refine_beat_times``). It only limits the
+    figures made of beat-to-beat changes; the others hardly depend on it.
+    Each piece between *cuts* (seconds) is measured alone; the figures are averages weighted by its clean intervals.
     """
     times = np.asarray(beat_times, dtype=np.float64)
+    if not np.any(spans_cut(times, cuts)):
+        return _piece_hrv(times, cfg, trusted, timing_error)
+    series, overall, summaries, weights, sizes = [], [], [], [], []
+    for beats in piece_slices(times, cuts):
+        between = slice(beats.start, beats.stop - 1)
+        windowed, powers, summary = _piece_hrv(
+            times[beats], cfg, None if trusted is None else trusted[between],
+            None if timing_error is None else timing_error[beats])
+        if not summary:
+            continue
+        series.append(windowed)
+        overall.append(powers)
+        summaries.append(summary)
+        sizes.append(beats.stop - beats.start - 1)
+        weights.append(sizes[-1] * summary["valid_interval_pct"])
+
+    def average(rows: Sequence[Optional[Dict[str, float]]], key: str) -> Optional[float]:
+        # The two percentages are shares of all intervals, the rest describe the clean ones.
+        by = sizes if key.endswith("_interval_pct") else weights
+        known = [(row[key], w) for row, w in zip(rows, by) if row and np.isfinite(row.get(key, np.nan)) and w > 0]
+        return sum(v * w for v, w in known) / sum(w for _, w in known) if known else None
+
+    def merged(rows: Sequence[Optional[Dict[str, float]]]) -> Dict[str, float]:
+        out = {key: average(rows, key) for key in dict.fromkeys(k for row in rows if row for k in row)}
+        return {key: value for key, value in out.items() if value is not None}
+
+    powers, summary = merged(overall), merged(summaries)
+    if powers:
+        powers["lf_hf_ratio"] = summary["global_lf_hf_ratio"] = _ratio(powers["lf_power"], powers["hf_power"])
+    return _join_windowed(series), powers or None, summary
+
+
+def _join_windowed(parts: Sequence[WindowedHrv]) -> WindowedHrv:
+    """The sliding series of each piece, with a NaN between them so that no line is drawn across a cut."""
+    parts = [p for p in parts if not p.empty]
+    if len(parts) < 2:
+        return parts[0] if parts else _empty_hrv()
+
+    def join(name: str) -> Optional[np.ndarray]:
+        columns = [getattr(p, name) for p in parts]
+        if all(c is None for c in columns):
+            return None
+        filled = [np.full(len(p), np.nan) if c is None else c for p, c in zip(parts, columns)]
+        return np.concatenate([x for c in filled for x in (c, [np.nan])][:-1])
+
+    time = [parts[0].time]
+    for before, after in zip(parts, parts[1:]):
+        time += [[0.5 * (before.time[-1] + after.time[0])], after.time]
+    return WindowedHrv(time=np.concatenate(time), **{
+        name: join(name) for name in ("rmssdc", "sdnn", "bpm", "lf_power", "hf_power", "lf_hf_ratio")})
+
+
+def _piece_hrv(
+    times: np.ndarray, cfg: MetricsConfig, trusted: Optional[np.ndarray], timing_error: Optional[np.ndarray],
+) -> Tuple[WindowedHrv, Optional[Dict[str, float]], Dict[str, float]]:
+    """``calculate_hrv`` for a recording without cuts."""
     if len(times) < 2:
         return _empty_hrv(), None, {}
-    rr = _rr_series(times, 1, cfg, trusted)
-    windowed = calculate_windowed_hrv(times, 1, cfg, trusted)
+    rr = _rr_series(times, 1, cfg, trusted, timing_error)
+    windowed = calculate_windowed_hrv(times, 1, cfg, trusted, timing_error)
     overall = (
         calculate_global_hrv_frequency(times, 1, cfg, trusted)
         if cfg.enable_hrv_frequency_domain else None
     )
     summary: Dict[str, float] = {"valid_interval_pct": 100.0 * float(np.mean(rr.valid)), **_time_domain(rr, cfg)}
+    if timing_error is not None:
+        summary["timed_interval_pct"] = 100.0 * float(np.mean(rr.valid & rr.timed))
     if not windowed.empty:
-        summary["avg_rmssdc"] = _nanmean(windowed.rmssdc)
+        if np.any(np.isfinite(windowed.rmssdc)):
+            summary["avg_rmssdc"] = _nanmean(windowed.rmssdc)
         if windowed.lf_hf_ratio is not None:
             summary["avg_lf_power"] = _nanmean(windowed.lf_power)
             summary["avg_hf_power"] = _nanmean(windowed.hf_power)
@@ -280,9 +376,23 @@ class BpmCurve:
 
 def smooth_bpm(
     bpm_times: np.ndarray, instant_bpm: np.ndarray, duration_sec: float, cfg: MetricsConfig = MetricsConfig(),
-    *, apply_mad_filter: bool = True,
+    *, apply_mad_filter: bool = True, cuts: Sequence[float] = (),
 ) -> BpmCurve:
-    """Turn beat-to-beat BPM into the curve the app draws: drop outliers, smooth, and blank long gaps."""
+    """Turn beat-to-beat BPM into the curve the app draws: drop outliers, smooth, and blank long gaps.
+
+    Pieces between *cuts* (seconds) do not affect each other, and at least one grid point is blank at each cut.
+    """
+    if len(cuts) and len(bpm_times):
+        grid = dense_time_grid(duration_sec, STANDARD_DT_SEC)
+        on_grid, bpm = piece_index(grid, cuts), np.full(len(grid), np.nan)
+        curves = []
+        for part in piece_slices(bpm_times, cuts):
+            curves.append(smooth_bpm(
+                bpm_times[part], instant_bpm[part], duration_sec, cfg, apply_mad_filter=apply_mad_filter))
+            here = on_grid == piece_index(bpm_times[part.start], cuts)
+            bpm[here] = curves[-1].bpm[here]
+        bpm[1:][np.diff(on_grid) != 0] = np.nan
+        return BpmCurve(grid, bpm, *(np.concatenate([getattr(c, k) for c in curves]) for k in ("beat_times", "beat_bpm")))
     t_use, b_use = bpm_times, instant_bpm
     if apply_mad_filter and len(bpm_times) >= 2:
         tf, bf = filter_instant_bpm_mad(bpm_times, instant_bpm, cfg)
@@ -318,16 +428,20 @@ def beat_support(
     return (each[hi] - each[lo]) / (hi - lo)
 
 
-def _doubtful(times: np.ndarray, peak_times: np.ndarray, support: Optional[np.ndarray], cfg: MetricsConfig) -> np.ndarray:
+def _doubtful(
+    times: np.ndarray, peak_times: np.ndarray, support: Optional[np.ndarray], cfg: MetricsConfig,
+    cuts: Sequence[float] = (),
+) -> np.ndarray:
     """Which *times* fall where the beats are too doubtful to report a BPM from."""
     if support is None or len(support) != len(peak_times) - 1:
         return np.zeros(len(times), dtype=bool)
-    low = support < cfg.bpm_min_support
+    low = (support < cfg.bpm_min_support) & ~spans_cut(peak_times, cuts)
     # Smoothing carries the doubtful beats' BPM into the curve around them.
     margin = cfg.bpm_support_margin_sec
     count = np.r_[0, np.cumsum(low)]
-    first = np.searchsorted(peak_times[1:], np.asarray(times) - margin)
-    last = np.searchsorted(peak_times[:-1], np.asarray(times) + margin, side="right")
+    edges, piece = np.r_[-np.inf, cuts, np.inf], piece_index(times, cuts)  # doubt does not reach across a cut
+    first = np.searchsorted(peak_times[1:], np.maximum(np.asarray(times) - margin, edges[piece]))
+    last = np.searchsorted(peak_times[:-1], np.minimum(np.asarray(times) + margin, edges[piece + 1]), side="right")
     return count[np.maximum(first, last)] > count[first]
 
 
@@ -385,6 +499,8 @@ def calculate_metrics(
     apply_mad_filter: bool = True,
     support: Optional[np.ndarray] = None,
     beat_times: Optional[np.ndarray] = None,
+    timing_error: Optional[np.ndarray] = None,
+    cuts: Sequence[float] = (),
 ) -> Optional[MetricsResult]:
     """Compute unified BPM raster, recovery window, and HRV from final S1 beats.
 
@@ -393,8 +509,11 @@ def calculate_metrics(
     stretches move to ``uncertain_bpm`` and, unless they are most of the curve, do not count towards the
     BPM summary or the peak.
 
-    HRV uses *beat_times*, the S1 sounds timed finely in seconds (see ``refine_beat_times``), if given.
+    HRV uses *beat_times*, the S1 sounds timed finely in seconds, and their
+    *timing_error* (see ``refine_beat_times``), if given.
     It never counts an interval at a doubtful beat, however much of the recording that leaves out.
+
+    *cuts* are the seconds at which the recording is not continuous. Nothing is measured across them.
     """
     peaks = np.asarray(s1_peaks, dtype=np.int64)
     if len(peaks) < 2 or sample_rate <= 0:
@@ -403,29 +522,32 @@ def calculate_metrics(
     peak_times = peaks.astype(np.float64) / float(sample_rate)
     diffs = np.diff(peak_times)
     # A longer interval is a stretch without detected beats, not a very slow heartbeat.
-    valid = (diffs > 1e-6) & (diffs <= cfg.bpm_max_gap_sec)
+    valid = (diffs > 1e-6) & (diffs <= cfg.bpm_max_gap_sec) & ~spans_cut(peak_times, cuts)
     if not np.any(valid):
         return None
     instant_bpm = 60.0 / diffs[valid]
     bpm_times_raw = peak_times[1:][valid]
 
     dur = float(duration_sec) if (duration_sec and duration_sec > 0) else float(peak_times[-1])
-    curve = smooth_bpm(bpm_times_raw, instant_bpm, dur, cfg, apply_mad_filter=apply_mad_filter)
+    curve = smooth_bpm(bpm_times_raw, instant_bpm, dur, cfg, apply_mad_filter=apply_mad_filter, cuts=cuts)
     t_grid, smoothed_bpm = curve.grid, curve.bpm
-    doubtful = _doubtful(t_grid, peak_times, support, cfg)
+    doubtful = _doubtful(t_grid, peak_times, support, cfg, cuts)
     uncertain_bpm = np.where(doubtful, smoothed_bpm, np.nan)
     smoothed_bpm = np.where(doubtful, np.nan, smoothed_bpm)
     reported = reported_bpm(smoothed_bpm, uncertain_bpm)
     trusted_at_beats = curve.beat_bpm
     if reported is smoothed_bpm:
-        trusted_at_beats = trusted_at_beats[~_doubtful(curve.beat_times, peak_times, support, cfg)]
+        trusted_at_beats = trusted_at_beats[~_doubtful(curve.beat_times, peak_times, support, cfg, cuts)]
 
     peak_t, rec_end = find_recovery_window(t_grid, reported, cfg)
+    if peak_t is not None:
+        rec_end = min([rec_end, *(t for t in cuts if t > peak_t)])
 
     hrv_times = peak_times if beat_times is None else np.asarray(beat_times, dtype=np.float64)
-    unsure = _doubtful(peak_times, peak_times, support, cfg)
+    unsure = _doubtful(peak_times, peak_times, support, cfg, cuts)
     trusted = ~(unsure[:-1] | unsure[1:])
-    whrv, gfreq, hrv = calculate_hrv(hrv_times, cfg, trusted)
+    whrv, gfreq, hrv = calculate_hrv(hrv_times, cfg, trusted, timing_error, cuts)
+    real = ~spans_cut(peak_times, cuts)  # the time between beats on either side of a cut is not an interval
 
     hrv_summary: Dict[str, Any] = {}
     if len(trusted_at_beats):
@@ -446,7 +568,7 @@ def calculate_metrics(
         peak_bpm_time_sec=peak_t,
         recovery_end_time_sec=rec_end,
         uncertain_bpm=uncertain_bpm,
-        rr_times=hrv_times[1:],
-        rr_sec=np.diff(hrv_times),
-        rr_used=usable_intervals(hrv_times, cfg, trusted),
+        rr_times=hrv_times[1:][real],
+        rr_sec=np.diff(hrv_times)[real],
+        rr_used=usable_intervals(hrv_times, cfg, trusted, cuts)[real],
     )

@@ -201,7 +201,7 @@ def test_dialog_routes_channel(workspace, monkeypatch):
                         lambda *args, **kwargs: requests.append((args, kwargs)))
     workspace.rerun_selection()
     assert requests[0][0] == (workspace.path, 1, 2)
-    assert requests[0][1] == {"channel": "mixed"}
+    assert requests[0][1] == {"channel": "mixed", "cuts": ()}
     assert not workspace.rerun_btn.isEnabled()
     assert not workspace.range_btn.isEnabled()
 
@@ -338,7 +338,7 @@ def test_rerun_during_first_open_waits_for_the_saved_analysis_settings(workspace
     assert starts == []
     release.set()
     assert _wait_until(lambda: bool(starts))
-    assert starts == [{"channel": "left", "start_sec": 2.0}]
+    assert starts == [{"channel": "left", "start_sec": 2.0, "cuts": None}]
 
 
 def test_saving_never_silently_replaces_another_recordings_labels(workspace, tmp_path, monkeypatch):
@@ -374,3 +374,43 @@ def test_borrowed_labels_are_saved_as_a_copy(workspace, tmp_path, monkeypatch):
     assert workspace.save_annotation()
     assert an.load(source).fingerprint == "other"
     assert an.load(tmp_path / "recording.annotation.json").fingerprint == "fp"
+
+
+def test_label_edits_do_not_wait_for_hrv(workspace, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    from pcg.app import workspace as module
+
+    ws = workspace
+    ws.analysis = SimpleNamespace(channel="mixed", params={}, defects=())
+    monkeypatch.setattr(module, "_read_hrv_signal", lambda key: None)
+    monkeypatch.setattr(module, "summary_html", lambda a, path, hrv=None, updating=False, plateaus=(): f"{hrv} {updating}")
+    release, timed = threading.Event(), []
+
+    def slow_hrv(spans, beats, signal, params, cuts):
+        assert threading.current_thread() is not threading.main_thread()
+        release.wait(10)
+        timed.append(len(spans))
+        return {"beats": len(spans)}, {}
+
+    monkeypatch.setattr(module, "_calculate_hrv", slow_hrv)
+    n = len(ws.doc.spans)
+    ws.doc.ann = ws.doc.ann.with_spans(ws.doc.spans[:-1])
+    ws._refresh_summary()
+    ws.doc.ann = ws.doc.ann.with_spans(ws.doc.spans[:-1])
+    ws._refresh_summary()
+    assert not timed and ws.summary_text.toPlainText() == "{} True"
+    release.set()
+    assert _wait_until(lambda: not ws._hrv_running)
+    assert timed == [n - 1, n - 2]  # one at a time, and only the latest labels are shown
+    assert ws.summary_text.toPlainText() == f"{{'beats': {n - 2}}} False"
+
+    release.clear()
+    ws._refresh_summary()
+    ws._hrv_job = None  # another recording was opened meanwhile
+    ws.summary_text.clear()
+    release.set()
+    assert _wait_until(lambda: not ws._hrv_running)
+    assert not ws.summary_text.toPlainText()
+    ws.analysis = None

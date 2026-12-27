@@ -19,7 +19,7 @@ python -m pip install -e .
 ```
 
 Add `.[dev]` for tests, `.[training]` for model fitting, or `.[build]` for the Windows executable.
-Formats that libsndfile cannot read (m4a and video files) also need
+Formats that libsndfile cannot read (m4a, mka and video files) also need
 [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`) on your PATH.
 
 ## Using the app
@@ -31,6 +31,8 @@ python -m pcg app rec.wav     # open one recording in the workspace
 
 **Run screen:** drop recordings or folders, pick the channel and number of parallel jobs, then Run.
 Double-click a row to open it. "Write BPM into filenames" adds a `[start,min-maxbpm]` tag.
+The tag buttons beside it (🏃 💦 ⭐ 🌟 at first) add that tag to the selected filenames, or remove it if they all
+have it. **+** makes a button for any emoji or text; drag a button to move it, right-click it to delete it. Both kinds of rename take the recording's label file along.
 
 **Workspace:** stacked lanes on one time axis: states (Analysis against Annotation), signal, heart
 rate, HRV and optional debug traces. Hover a peak or state to see why it was labelled that way.
@@ -44,6 +46,8 @@ rate, HRV and optional debug traces. Hover a peak or state to see why it was lab
 | X or Del / F | delete / relabel S1 ↔ S2 |
 | N + drag | Noisy: a heartbeat may be present but noise hides it |
 | M + drag | No heartbeat audio: for example, the stethoscope was lifted |
+| C | cut at the playhead: the recording is not continuous here. C on a cut removes it |
+| ↑ / ↓ / → / ← + drag on the heart-rate graph | mark a rise / a fall / a plateau / none of them |
 | A | replace the selected region with the algorithm's output |
 | ] / [ | next / previous Defect or Disagreement |
 | Ctrl+Z / Ctrl+Shift+Z / Ctrl+S | undo / redo / save the Annotation |
@@ -57,6 +61,11 @@ Help → Keys lists the rest.
 - **Recovery starts** (the descending-curve button) measure heart-rate recovery from a marker to
   30 seconds and 1, 2, 3, 5, 10, 15, 20 and 30 minutes. Lines stop at missing data, at the next marker, or when BPM
   rises at least 5 above its low for 10 seconds.
+- **Cuts** are for edited files, such as a video with a jump cut. Mark each one with C, then re-run with Ctrl+R: the
+  stretches between cuts are analyzed as separate recordings, and no beat interval, BPM curve, HRV window, trend or
+  recovery line crosses a cut. Re-running keeps labels you have saved or edited; only an untouched draft is renewed.
+  Cuts are saved in the Annotation, and `analyze` reads them from there. An Analysis made with other cuts is **Stale**.
+  A cut is accurate to 10 ms.
 - **Annotations** are saved as `<recording>.annotation.json` beside the recording. For recordings in a
   protected folder (`inputs/` by default), Save asks where to put them. If another recording already uses
   that filename, the labels are saved as `<recording>.<format>.annotation.json` instead.
@@ -71,6 +80,8 @@ Help → Keys lists the rest.
 python -m pcg analyze inputs/ -j 8 --rename       # analyze, store in the library, tag filenames
 python -m pcg export rec.wav --bpm-csv bpm.csv --summary summary.txt --chart bpm.png
 python -m pcg export rec.wav --rr-csv beats.csv   # every S1-S1 interval, for other HRV tools
+python -m pcg export rec.wav --trend-csv trend.csv # where the heart rate rises, stays level and falls, and the peak
+python -m pcg compare-hrv inputs/ --match workout  # HRV of rises, falls and plateaus at the same BPM
 python -m pcg inspect rec.wav --from 120 --to 126 # text dump of a window
 python -m pcg reanalyze-range rec.wav --from 120 --to 126
 python -m pcg rename inputs/                      # tag filenames from existing Analyses
@@ -102,7 +113,7 @@ python -m pcg query inputs/ --match exerci --match exertion --match workout --an
   recordings have status `error` (the rest are still printed), and 2 means bad arguments.
   Selecting no recordings is not an error, but prints a warning.
 
-The JSON document is `{schema_version, window, counts, recordings}`. `counts` covers every selected recording,
+The `query` JSON document is `{schema_version, window, counts, recordings}`. `counts` covers every selected recording,
 even with `--top`. Each recording has all of these keys, `null` when unknown:
 
 | Key | Meaning |
@@ -114,6 +125,36 @@ even with `--top`. Each recording has all of these keys, `null` when unknown:
 | `bpm_coverage` | fraction of the window with a known BPM that the detector does not doubt |
 | `warnings` | reasons to doubt the numbers. An empty list is not proof that they are right |
 | `confidence`, `stale`, `channel` | Analysis only: detector confidence from 0 to 1, whether the engine has changed since, and the channel used |
+
+### Comparing HRV between parts of a recording
+
+HRV falls as the heart rate rises, so `compare-hrv` only compares parts of a recording where they share a heart rate:
+
+```powershell
+python -m pcg compare-hrv inputs/ --match workout -j 4                    # JSON
+python -m pcg compare-hrv inputs/ --match workout -j 4 --format csv       # one row per comparison
+```
+
+- **Selection, `--source`, output streams and exit codes** are those of `query`. It never runs the engine: use `analyze`
+  first on recordings with status `not_analyzed`. `no_segments` means there was nothing to compare.
+- **Segments** are the app's rises, falls and plateaus. Marks made by hand override the automatic ones, and `by_hand` says
+  which is which. They are kept in the library, so use the library the marks were made in.
+- **Comparisons**, each from `a` (earlier) to `b` (later): `fall_vs_plateau_after`, `rise_vs_fall_after`,
+  `early_vs_late_plateau` (the same recovery) and `plateau_before_vs_after_effort`. Without a plateau marked by hand
+  after a fall, the automatic level stretch is used, and `b_trend` is then `level`.
+- **Matching:** windows of 40 beats that lie wholly inside a segment are compared within bands of 5 BPM. A comparison
+  uses the median window of each band both sides have. `change_pct` is how much higher `b` is; `a_bpm` and `b_bpm` show
+  how well the heart rates match, and `a_windows` and `b_windows` how much data there is. Windows overlap by 35 beats,
+  so they are not independent.
+- **Measures:** `rmssd` is the usual beat-to-beat figure, but noise often leaves none in exercise. `sdnn` is the spread
+  around each window's own trend, so it is lower than the SDNN in other tools. It also holds slow swings in heart rate.
+- **`result`** is `ok`, `no_shared_bpm` or `too_few_clean_beats_in_a`, `_b` or `_both`, for a segment that is too
+  short (under about 50 beats) or too noisy.
+- **Noise:** `a_noise_ms` and `b_noise_ms` estimate what timing errors alone would give, and
+  `change_pct_without_noise` is the change after taking them out. Do not count a comparison with `warnings`, or one where
+  the two changes differ much, as evidence.
+- **`summary`** counts each recording once. Several recordings of one person are still one person, and the tool
+  cannot tell. Movement, posture and breathing can also change HRV at the same heart rate.
 
 PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The signal must be named `PCG` or
 `Digital_Stethoscope` and stored as 16- or 32-bit samples.
@@ -128,6 +169,23 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
   curve is dashed and does not count towards the maximum, minimum, mean, CSV or `query` results. Recovery lines still
   use it, so that a brief doubtful stretch does not end them. If more than half of the curve is doubtful, all of
   it counts, and `query` says so. A solid line can still be wrong.
+- **Rising and falling** heart rate is shaded orange and blue behind the curve. A rise or fall moves at least 20 BPM, at
+  4 BPM a minute or faster, and mostly in one direction, so a heart rate that only wanders is not marked. A dip that
+  is small next to the recording's whole BPM range does not end a rise. Mark one by hand with an arrow key and a drag:
+  it replaces the automatic shading there, is drawn stronger and is saved at once with the recording's details, not in
+  the Annotation. Ctrl+Z takes it back.
+- **Plateaus** are stretches where the heart rate levels out. They are only ever marked by hand, with → and a drag, and
+  are shaded green. The summary panel lists the BPM, RMSSD, SDNN and time from the peak of each, for example to compare
+  100 BPM right after a recovery with 100 BPM later on. The figures are the median of the 40-beat windows that lie
+  inside the plateau, so it needs more than 40 beats. Two plateaus that touch become one; leave a gap to compare them.
+- **HRV over the heart rate:** SDNN (blue) and RMSSD (pink) are drawn on the heart-rate graph, in ms on the scale at its
+  right edge. Click them in the legend to hide them; hold the right mouse button to read their values. Each point covers
+  40 beats, and what the heart rate's own rise or fall adds is taken out. They come from your labels once those are saved
+  or edited, else from the Analysis. RMSSD has gaps wherever noise hides the exact timing, which in exercise is often
+  most of the recording. SDNN copes with much more noise, but one skipped or mislabelled beat can make it jump.
+- **Before / after the peak** is off until you turn it on in the heart-rate legend. It marks the highest heart rate, brief
+  spikes aside; holding the right mouse button then also shows the time before or after it. HRV at the same BPM tends to be
+  lower after a hard effort than before. A recording without a clear rise or fall has no peak.
 - **HRV** comes from S1-S1 intervals, not from an ECG's R-R intervals, so report it as PCG-derived. Each S1 is
   timed against the sound of the beats around it. Intervals that do not fit the local rhythm, or sit where the
   detector doubts its beats, are left out, however much of the recording that is. Real irregular beats are left out
@@ -135,6 +193,10 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
 - **SDNN, RMSSD, pNN50 and the mean interval** are computed over five minutes. A longer recording gives the average
   of its five-minute segments, a shorter one a single figure for all of it. A segment needs 20 intervals covering
   80% of it, or it is left out. Compare figures only between segments of similar length.
+- **RMSSD, RMSSDc and pNN50 leave out badly timed beats.** Noise shifts where a sound seems to be, and a few shifted
+  beats are enough to multiply RMSSD. A beat whose expected timing error is over 1 ms is not used. If that leaves less
+  than half of the beat pairs, no value is given. The interval export keeps these beats, so RMSSD computed from it in
+  another tool can come out higher.
 - **RMSSDc** is RMSSD divided by the mean interval in seconds, over 40-beat windows, as is the SDNN curve.
   LF/HF needs two minutes of clean data.
 - **Your labels** give the HRV in the summary panel once they are saved or edited, and in
@@ -145,12 +207,14 @@ were chosen on other people.
 
 | Recordings | SDNN | RMSSD | LF | HF |
 |---|---:|---:|---:|---:|
-| At rest, 60 s | 1.2% | 2.7% | | |
-| Exercise, 60 s | 5.7% | 35% | | |
-| Healthy adults before and after exercise, 30 s | 7.2% | 38% | | |
+| Below 100 BPM, 60 s | 1.3% | 2.0% | | |
+| 100 BPM and above, 60 s | 7.5% | 20% | | |
+| Healthy adults before and after exercise, 30 s | 9.5% | 46% | | |
 | Rest and exercise, 120 s | | | 2.0% | 19% |
 
-So **RMSSD and HF from exercise recordings are not reliable**. Both sets are mainly or wholly healthy people, and
+RMSSD is scored only where it is given: about half to two thirds of these stretches. At 100 BPM and above, a third of
+the values were still off by more than half, so **single RMSSD values from exercise are not reliable, and neither is
+HF**. Both sets are mainly or wholly healthy people, and
 stretches where the ECG rhythm was unsteady were not scored.
 
 ## Benchmarks
@@ -198,10 +262,11 @@ pcg/
   annotation.py             Canonical Annotation (.annotation.json) & pure span edits
   analysis.py               Library (.analysis.zip) persistence, code_fingerprint (.py + .npz), config codec
   batch.py                  Parallel batch runner & BPM filename tags
-  cli.py                    python -m pcg analyze | query | reanalyze-range | inspect | export | rename | app
+  cli.py                    python -m pcg analyze | query | compare-hrv | reanalyze-range | inspect | export | rename | app
   clock.py                  hh:mm:ss.xxx time formatting
   context.py                Plain-text window dump for inspection
   export.py                 Non-GUI BPM CSV & text summary export
+  hrv_compare.py            HRV of one part of a Recording against another at the same BPM
   query.py                  Heart rate per Recording as JSON or CSV, for agents and scripts
   reanalysis.py             Selected-range reanalysis on in-memory AudioSignal
   recording_metadata.py     Per-recording person/recovery metadata sidecars

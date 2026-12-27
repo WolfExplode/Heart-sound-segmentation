@@ -5,22 +5,25 @@ Stage flow (strict DAG, zero side-effect mutation of earlier stage outputs):
   2. predict_states(signal.spectrogram, weights)        -> state probabilities
   3. detect_beats(signal, state_probs, cfg.decoder)     -> DetectionResult
   4. calculate_metrics(detection.s1_peaks, ...) + check_bpm_plausibility + find_defects
+
+A recording with cuts goes through 1-3 one piece at a time, as if each were a recording of its own, and nothing
+in 4 is measured across a cut.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from .beats import detect_beats
+from .beats import detect_beats, join_detections
 from .config import DEFAULT_CONFIG, EngineConfig
 from .defects import Defect, check_bpm_plausibility, find_defects
 from .beat_timing import refine_beat_times
 from .metrics import beat_support, calculate_metrics
 from .models import load_networks, predict_states
-from .signal import condition_signal
+from .signal import condition_pieces, join_pieces
 from .types import (
     AudioSignal,
     BeatAttribution,
@@ -88,9 +91,6 @@ class EngineResult:
 class Pipeline:
     """Stage-by-stage composable PCG analysis pipeline."""
 
-    def run_conditioning(self, audio: AudioSignal, cfg: EngineConfig = DEFAULT_CONFIG) -> ConditionedSignal:
-        return condition_signal(audio, cfg.signal)
-
     def run_detection(self, signal: ConditionedSignal, cfg: EngineConfig = DEFAULT_CONFIG) -> DetectionResult:
         return detect_beats(signal, predict_states(signal.spectrogram, load_networks()), cfg.decoder)
 
@@ -99,6 +99,7 @@ class Pipeline:
         audio: AudioSignal,
         config: Optional[Union[EngineConfig, Dict[str, Any]]] = None,
         *,
+        cuts: Sequence[float] = (),
         progress_callback: Optional[Callable[[str], None]] = None,
         on_stage: Optional[StageCallback] = None,
     ) -> EngineResult:
@@ -119,11 +120,12 @@ class Pipeline:
                 on_stage(stage, payload)
 
         _ui("Conditioning signal & spectrogram...")
-        signal = self.run_conditioning(audio, cfg)
+        pieces = condition_pieces(audio, cuts, cfg.signal)
+        signal = join_pieces(pieces)
         _emit(STAGE_CONDITIONED, signal)
 
         _ui("Detecting S1 & S2 cardiac cycles...")
-        detection = self.run_detection(signal, cfg)
+        detection = join_detections([self.run_detection(piece, cfg) for piece in pieces], pieces)
         _emit(STAGE_DETECTED, detection)
 
         metrics: Optional[MetricsResult] = None
@@ -134,23 +136,24 @@ class Pipeline:
                 detection.s1_peaks, signal.sample_rate, detection.state_probs, signal.frame_rate, cfg.metrics)
             # Timed on the recording itself, on the engine's clock, which starts after any skipped start.
             skipped = int(round(max(0.0, cfg.signal.analysis_start_sec) * audio.sample_rate))
-            beat_times = refine_beat_times(
-                audio.samples[skipped:], audio.sample_rate, detection.s1_peaks / signal.sample_rate)
+            beat_times, timing_error = refine_beat_times(
+                audio.samples[skipped:], audio.sample_rate, detection.s1_peaks / signal.sample_rate, signal.cuts)
             metrics = calculate_metrics(
                 detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics, support=support,
-                beat_times=beat_times)
+                beat_times=beat_times, timing_error=timing_error, cuts=signal.cuts)
             quality = check_bpm_plausibility(
                 metrics.bpm_times_raw if metrics is not None else np.empty(0),
                 metrics.instant_bpm_raw if metrics is not None else np.empty(0),
                 signal.duration_sec,
                 cfg.quality,
                 confidence=detection.confidence,
+                cuts=signal.cuts,
             )
             if quality.failed:
                 logging.warning("BPM plausibility gate flagged run: %s", "; ".join(quality.reasons))
 
         defects = tuple(find_defects(
-            detection.timeline, detection.attributions, signal.sample_rate, signal.duration_sec, quality,
+            detection.timeline, detection.attributions, signal.sample_rate, signal.duration_sec, quality, signal.cuts,
         ))
 
         return EngineResult(
@@ -166,13 +169,18 @@ def run_analysis(
     audio: AudioSignal,
     config: Optional[Union[EngineConfig, Dict[str, Any]]] = None,
     *,
+    cuts: Sequence[float] = (),
     progress_callback: Optional[Callable[[str], None]] = None,
     on_stage: Optional[StageCallback] = None,
 ) -> EngineResult:
-    """Analyze one in-memory PCG ``AudioSignal`` through the full pure engine pipeline."""
+    """Analyze one in-memory PCG ``AudioSignal`` through the full pure engine pipeline.
+
+    *cuts* are the times in seconds at which the audio is not continuous, such as a jump cut in a video.
+    """
     return Pipeline().run(
         audio,
         config,
+        cuts=cuts,
         progress_callback=progress_callback,
         on_stage=on_stage,
     )

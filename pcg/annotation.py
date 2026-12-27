@@ -2,7 +2,8 @@
 
 An Annotation stores S1, S2, Noisy, and No-heartbeat-audio spans, never overlapping.
 Systole and diastole are the gaps between sounds; an S1 followed by another S1 is a
-cycle whose S2 was inaudible (Lone S1). Every edit is a pure function `spans -> spans`
+cycle whose S2 was inaudible (Lone S1). Cuts are instants at which the recording is not continuous, for
+example a jump cut in a video; nothing is measured across them. Every edit is a pure function `spans -> spans`
 preserving the sorted, non-overlapping invariant.
 """
 from __future__ import annotations
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
+
+from pcg.engine.math_utils import piece_slices, spans_cut
 
 S1 = "S1"
 S2 = "S2"
@@ -50,6 +53,7 @@ class Span:
 
 
 Spans = Tuple[Span, ...]
+Cuts = Tuple[float, ...]  # seconds, sorted
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ class Annotation:
     duration_sec: float
     filename_hint: str
     spans: Spans = ()
+    cuts: Cuts = ()
 
     def with_spans(self, spans: Spans) -> "Annotation":
         return replace(self, spans=spans)
@@ -275,7 +280,16 @@ def replace_selection(spans: Spans, a: float, b: float, sounds: Spans) -> Spans:
     return result
 
 
-def derived_states(spans: Spans) -> List[Tuple[float, float, str]]:
+def toggle_cut(cuts: Cuts, t: float, duration: float, reach: float = 0.0) -> Cuts:
+    """*cuts* without the one nearest to *t*, if it is within *reach* seconds, else with a new one at *t*."""
+    nearest = min(cuts, key=lambda c: abs(c - t), default=None)
+    if nearest is not None and abs(nearest - t) <= max(reach, _MIN_SPAN):
+        return tuple(c for c in cuts if c != nearest)
+    t = round(float(t), 3)
+    return tuple(sorted((*cuts, t))) if 0.0 < t < duration else cuts
+
+
+def derived_states(spans: Spans, cuts: Sequence[float] = ()) -> List[Tuple[float, float, str]]:
     gap_name = {(S1, S2): "systole", (S2, S1): "diastole", (S1, S1): "cycle"}
     out: List[Tuple[float, float, str]] = []
     for i, s in enumerate(spans):
@@ -283,18 +297,20 @@ def derived_states(spans: Spans) -> List[Tuple[float, float, str]]:
         if i + 1 < len(spans):
             nxt = spans[i + 1]
             name = gap_name.get((s.kind, nxt.kind))
-            if name and nxt.start > s.end + _EPS:
+            if name and nxt.start > s.end + _EPS and not spans_cut([s.center, nxt.center], cuts)[0]:
                 out.append((s.end, nxt.start, name))
     return out
 
 
-def bpm_series(spans: Spans, min_bpm: float = 25.0, max_bpm: float = 260.0) -> Tuple[np.ndarray, np.ndarray]:
+def bpm_series(
+    spans: Spans, min_bpm: float = 25.0, max_bpm: float = 260.0, *, cuts: Sequence[float] = (),
+) -> Tuple[np.ndarray, np.ndarray]:
     s1 = np.array([s.center for s in spans if s.kind == S1])
     if len(s1) < 2:
         return np.array([]), np.array([])
     regions = [(s.start, s.end) for s in spans if s.kind in REGIONS]
     a, b = s1[:-1], s1[1:]
-    keep = np.ones(len(a), dtype=bool)
+    keep = ~spans_cut(s1, cuts)
     if regions:
         ns = np.array(regions)
         first_end_after = np.searchsorted(ns[:, 1], a, side="right")
@@ -306,8 +322,12 @@ def bpm_series(spans: Spans, min_bpm: float = 25.0, max_bpm: float = 260.0) -> T
     return ((a + b) / 2.0)[keep], bpm[keep]
 
 
-def smooth_series(t: np.ndarray, y: np.ndarray, sigma_sec: float, reach: float = 6.0) -> np.ndarray:
+def smooth_series(
+    t: np.ndarray, y: np.ndarray, sigma_sec: float, reach: float = 6.0, *, cuts: Sequence[float] = (),
+) -> np.ndarray:
     t, y = np.asarray(t, dtype=np.float64), np.asarray(y, dtype=np.float64)
+    if len(cuts) and len(t):
+        return np.concatenate([smooth_series(t[p], y[p], sigma_sec, reach) for p in piece_slices(t, cuts)])
     if len(t) == 0 or sigma_sec <= 1e-9:
         return y.copy()
     lo = np.searchsorted(t, t - reach * sigma_sec, side="left")
@@ -386,6 +406,7 @@ def to_json(ann: Annotation) -> str:
         "duration_sec": round(ann.duration_sec, 6),
         "filename_hint": ann.filename_hint,
         "span_fields": _FIELDS,
+        **({"cuts": [round(t, 5) for t in ann.cuts]} if ann.cuts else {}),
         "spans": [[s.kind, round(s.start, 5), round(s.end, 5), s.origin, s.clipped] for s in ann.spans],
     }
     return json.dumps(doc, ensure_ascii=False, indent=1)
@@ -398,7 +419,14 @@ def from_json(text: str) -> Annotation:
     fields = doc.get("span_fields", _FIELDS)
     spans = tuple(Span(**dict(zip(fields, row))) for row in doc["spans"])
     validate(spans)
-    return Annotation(doc["fingerprint"], float(doc["duration_sec"]), doc.get("filename_hint", ""), spans)
+    return Annotation(doc["fingerprint"], float(doc["duration_sec"]), doc.get("filename_hint", ""), spans, _cuts_of(doc))
+
+
+def _cuts_of(doc: dict) -> Cuts:
+    cuts = tuple(sorted(float(t) for t in doc.get("cuts", ())))
+    if not all(np.isfinite(cuts)):
+        raise ValueError("invalid cut time")
+    return cuts
 
 
 def save(ann: Annotation, path: os.PathLike | str) -> None:
@@ -415,6 +443,16 @@ def load(path: os.PathLike | str) -> Annotation:
 def sidecar_path(recording_path: os.PathLike | str) -> Path:
     p = Path(recording_path)
     return p.with_name(p.stem + SUFFIX)
+
+
+def renamed_sidecars(old: os.PathLike | str, new: os.PathLike | str) -> List[Tuple[Path, Path]]:
+    """(name now, name after) of the label files a Recording renamed from *old* to *new* may have.
+
+    The first that exists is its own: ``rec.flac.annotation.json`` means another Recording has the default name.
+    """
+    old, new = Path(old), Path(new)
+    return [(old.with_name(old.name + SUFFIX), new.with_name(new.name + SUFFIX)),
+            (sidecar_path(old), sidecar_path(new))]
 
 
 def fingerprint_in(path: os.PathLike | str) -> Optional[str]:
@@ -448,3 +486,9 @@ def find_for_recording(recording_path: os.PathLike | str, fingerprint: str) -> O
         if p.is_file() and fingerprint_in(p) == fingerprint:
             return p
     return None
+
+
+def cuts_for_recording(recording_path: os.PathLike | str, fingerprint: str) -> Cuts:
+    """The cuts marked in the Annotation beside a Recording; none if it has no Annotation."""
+    found = find_for_recording(recording_path, fingerprint)
+    return _cuts_of(json.loads(found.read_text(encoding="utf-8"))) if found else ()

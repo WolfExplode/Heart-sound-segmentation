@@ -1,7 +1,8 @@
 """Beat detection: FrameNet's four-state probabilities to beats and the state timeline."""
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from dataclasses import replace
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -101,3 +102,28 @@ def detect_beats(
             if end > start
         ))
     return DetectionResult(s1, tuple(pairs), attributions, state_probs, timeline, _confidence(sounds, state_probs))
+
+
+def join_detections(parts: Sequence[DetectionResult], pieces: Sequence[ConditionedSignal]) -> DetectionResult:
+    """The beats of each piece of a cut recording, on the clock of the whole recording."""
+    if len(parts) == 1:
+        return parts[0]
+    lengths = [p.n_samples for p in pieces]
+    starts = np.r_[0, np.cumsum(lengths)[:-1]].tolist()
+    shifted = list(zip(parts, starts))
+    spans = tuple(
+        replace(s, start=s.start + at, end=s.end + at)
+        for d, at in shifted if d.timeline is not None for s in d.timeline.spans
+    )
+    cycles = np.array([max(0, len(d.s1_peaks) - 1) for d in parts])
+    return DetectionResult(
+        s1_peaks=np.concatenate([d.s1_peaks + at for d, at in shifted]).astype(np.int64),
+        s1_s2_pairs=tuple((a + at, b + at) for d, at in shifted for a, b in d.s1_s2_pairs),
+        attributions={
+            sample + at: replace(beat, sample=sample + at)
+            for d, at in shifted for sample, beat in d.attributions.items()
+        },
+        state_probs=np.concatenate([d.state_probs for d in parts]),
+        timeline=StateTimeline(sum(lengths), pieces[0].sample_rate, spans) if spans else None,
+        confidence=float(np.average([d.confidence for d in parts], weights=cycles)) if cycles.any() else 0.0,
+    )

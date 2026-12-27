@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 import soundfile as sf
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtTest, QtWidgets
 from shiboken6 import isValid
 
 from pcg import analysis, annotation as an
@@ -71,6 +71,28 @@ def test_single_file_launch_populates_run_and_uses_one_worker(app_setup, tmp_pat
             win.run_screen.workers.clear()
             win.workspace.worker.test_running = False
             win.workspace.shutdown()
+            win.close()
+        app_setup.processEvents()
+
+
+def test_first_launch_is_maximized_before_the_recording_opens(app_setup, tmp_path, monkeypatch):
+    path = tmp_path / "recording.wav"
+    path.touch()
+    opened, windows = [], []
+
+    def open_in_workspace(win, path):
+        windows.append(win)
+        opened.append((win.isMaximized(), win.frameGeometry().size(), win.screen().availableGeometry().size()))
+
+    monkeypatch.setattr(main.MainWindow, "open_in_workspace", open_in_workspace)
+    monkeypatch.setattr(QtWidgets.QApplication, "exec", lambda self: 0)
+    try:
+        assert main.main([str(path)], library=str(tmp_path / "library")) == 0
+        maximized, size, available = opened[0]
+        assert maximized
+        assert size.width() == available.width()
+    finally:
+        for win in windows:
             win.close()
         app_setup.processEvents()
 
@@ -161,4 +183,183 @@ def test_run_completion_refreshes_only_matching_workspace(app_setup, tmp_path, m
     finally:
         ws.doc = None  # Avoid an unsaved-Annotation prompt during teardown.
         win.close()
+        app_setup.processEvents()
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_rename_releases_the_video_and_workspace_follows(app_setup, tmp_path, monkeypatch, locked):
+    path = tmp_path / "recording.wav"
+    path.write_bytes(b"")
+    win = main.MainWindow(analysis.Library(tmp_path / "library"))
+    ws, run = win.workspace, win.run_screen
+    messages = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *args: messages.append(args[-1]))
+    try:
+        run.add_paths([str(path)])
+        run.rows[0].bpm = {"start_bpm": 101, "min_bpm": 70, "max_bpm": 141}
+        ws.path = str(path)
+        labels = an.sidecar_path(path)
+        ann = an.Annotation("fp", 1.0, path.name, ())
+        an.save(ann, labels)
+        ws._set_doc(state.AnnotationDoc(ann, labels, draft=False))
+        shown = []
+        monkeypatch.setattr(ws.video_window, "set_recording", shown.append)
+        monkeypatch.setattr(ws.video_btn, "isChecked", lambda: True)
+        real = os.rename
+
+        def rename(src, dst):
+            assert shown == [None]  # let go before the rename
+            if locked:
+                raise PermissionError(13, "in use")
+            real(src, dst)
+
+        monkeypatch.setattr("pcg.batch.os.rename", rename)
+        run.rename_selected()
+        now = path if locked else tmp_path / "recording [101,70-141bpm].wav"
+        assert now.exists() and run.rows[0].path == ws.path == str(now)
+        assert shown == [None, str(now)]
+        assert ws.doc.path == an.sidecar_path(now) and ws.doc.path.exists()
+        assert bool(messages) == locked
+    finally:
+        monkeypatch.undo()
+        ws.shutdown()
+        win.close()
+        app_setup.processEvents()
+
+
+def test_emoji_buttons_toggle_the_selected_filenames(app_setup, tmp_path, monkeypatch):
+    paths = [tmp_path / name for name in ("a 🏃.wav", "b.wav", "c.wav")]
+    for p in paths:
+        p.write_bytes(b"")
+    an.save(an.Annotation("fp", 1.0, "b.wav", ()), an.sidecar_path(paths[1]))
+    messages = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *args: messages.append(args[-1]))
+    win = main.MainWindow(analysis.Library(tmp_path / "library"))
+    run = win.run_screen
+    names = lambda: sorted(p.name for p in tmp_path.glob("*.wav"))
+    try:
+        run.add_paths([str(p) for p in paths])
+        button = run.tags.buttons["🏃"]
+        button.click()  # nothing selected
+        assert not button.isChecked() and "b.wav" in names()
+        run.table.setRangeSelected(QtWidgets.QTableWidgetSelectionRange(0, 0, 1, run.table.columnCount() - 1), True)
+        assert not button.isChecked()  # only one of the two has it
+        button.click()
+        assert names() == ["a 🏃.wav", "b 🏃.wav", "c.wav"] and button.isChecked()
+        assert (tmp_path / "b 🏃.annotation.json").exists()
+        button.click()
+        assert names() == ["a.wav", "b.wav", "c.wav"] and not button.isChecked()
+        assert an.sidecar_path(paths[1]).exists()
+        run.workers[run.rows[0].path] = None
+        button.click()
+        assert names() == ["a.wav", "b 🏃.wav", "c.wav"] and "being analysed" in messages[0]
+    finally:
+        run.workers.clear()
+        win.workspace.shutdown()
+        win.close()
+        app_setup.processEvents()
+
+
+def test_tag_buttons_can_be_added_and_deleted(app_setup, tmp_path):
+    lib = analysis.Library(tmp_path / "library")
+    win = main.MainWindow(lib)
+    tags = win.run_screen.tags
+    typed = "abcdefghijklmnopqrstuvwxyz 0123456789 & R"
+    try:
+        win.show()
+        tags.plus.click()
+        assert not tags.field.isHidden()
+        QtTest.QTest.keyClicks(tags.field, typed)  # the Workspace's letter shortcuts must not take any
+        assert tags.field.text() == typed
+        QtTest.QTest.keyClick(tags.field, QtCore.Qt.Key.Key_Return)
+        assert tags.field.isHidden() and list(tags.buttons)[-1] == typed
+        for bad in ("a/b", "  ", typed):  # not a filename, empty, already there
+            tags.field.show()
+            tags.field.setText(bad)
+            tags.field.returnPressed.emit()
+            assert not tags.field.isHidden() and len(tags.buttons) == 5
+        win.activateWindow()
+        tags.field.setFocus()
+        app_setup.processEvents()
+        QtTest.QTest.keyClick(tags.field, QtCore.Qt.Key.Key_Escape)
+        assert tags.field.isHidden()
+        tags.menu("⭐").actions()[0].trigger()
+        want = ["🏃", "💦", "🌟", typed]
+        assert list(tags.buttons) == want
+        assert RunScreen(state.Settings(), lib).tags.settings.filename_tags == want  # remembered
+        for tag in want:
+            tags.delete(tag)
+        assert not RunScreen(state.Settings(), lib).tags.buttons  # deleting all does not bring the defaults back
+    finally:
+        win.workspace.shutdown()
+        win.close()
+        app_setup.processEvents()
+
+
+def test_tags_get_their_own_line_only_when_the_toolbar_is_full(app_setup, tmp_path):
+    run = RunScreen(state.Settings(), analysis.Library(tmp_path / "library"))
+    inline = lambda: run._bar.indexOf(run.tags) >= 0
+
+    def settle():
+        for _ in range(5):
+            app_setup.processEvents()
+
+    try:
+        run.resize(2400, 700)  # the offscreen fallback font is wide
+        run.show()
+        settle()
+        assert inline()
+        run.settings.filename_tags = [f"tag number {i}" for i in range(40)]
+        run.tags._rebuild()
+        settle()
+        assert not inline()
+        inside = run.tags.rect()
+        assert all(inside.contains(w.geometry()) for w in (*run.tags.buttons.values(), run.tags.plus))
+        for tag in list(run.tags.buttons)[2:]:
+            run.tags.delete(tag)
+        settle()
+        assert inline()
+    finally:
+        run.close()
+        app_setup.processEvents()
+
+
+@pytest.mark.parametrize("width", [1600, 420])  # one line, and wrapped onto several
+def test_tag_buttons_are_reordered_by_dragging(app_setup, tmp_path, width):
+    run = RunScreen(state.Settings(), analysis.Library(tmp_path / "library"))
+    tags = run.tags
+    tags.setParent(None)
+    names = ["🏃", "a much longer tag", "⭐", "another long tag", "c", "d"]
+    run.settings.filename_tags = names
+    tags._rebuild()
+    clicks = []
+    tags.toggled.connect(clicks.append)
+    left = QtCore.Qt.MouseButton.LeftButton
+
+    def drag(tag, onto, dx):
+        b = tags.buttons[tag]
+        start = b.rect().center()
+        end = tags.buttons[onto].geometry().center() + QtCore.QPoint(dx, 0)
+        QtTest.QTest.mousePress(b, left, pos=start)
+        for _ in range(3):  # holding still over the target must not make it jump back
+            QtTest.QTest.mouseMove(b, b.mapFrom(tags, end))
+        QtTest.QTest.mouseRelease(b, left, pos=b.mapFrom(tags, end))
+        return list(tags.buttons)
+
+    try:
+        tags.resize(width, tags.heightForWidth(width))
+        tags.show()
+        for _ in range(5):
+            app_setup.processEvents()
+        assert drag("🏃", "d", 4) == [*names[1:], "🏃"]
+        assert drag("🏃", names[1], -4) == names
+        order = drag("c", "⭐", -2)
+        assert order == ["🏃", "a much longer tag", "c", "⭐", "another long tag", "d"]
+        assert not clicks and not any(b.isChecked() for b in tags.buttons.values())
+        assert state.Settings().filename_tags == order  # remembered
+        QtTest.QTest.mouseClick(tags.buttons["c"], left)
+        assert clicks == ["c"]  # a plain click still tags
+    finally:
+        tags.close()
+        run.close()
         app_setup.processEvents()

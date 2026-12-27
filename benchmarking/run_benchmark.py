@@ -84,7 +84,7 @@ def _eval_manual_one(task: Tuple[str, str, bool, bool]) -> Optional[Dict[str, An
     wav_s, ann_s, is_held_out, is_unseen_source = task
     wav_path, ann_path = Path(wav_s), Path(ann_s)
     ann = annotation.load(ann_path)
-    derived = annotation.derived_states(ann.spans)
+    derived = annotation.derived_states(ann.spans, ann.cuts)
     if not derived:
         return None
     gt_s1 = [s.center for s in ann.spans if s.kind == annotation.S1]
@@ -94,7 +94,7 @@ def _eval_manual_one(task: Tuple[str, str, bool, bool]) -> Optional[Dict[str, An
 
     cfg = _CFG or EngineConfig()
     sig = audio.load_signal(wav_path)
-    res = run_analysis(sig, cfg)
+    res = run_analysis(sig, cfg, cuts=ann.cuts)
     if not res.ok or res.timeline is None:
         return {
             "file": wav_path.name, "held_out": is_held_out, "unseen_source": is_unseen_source, "failed": True,

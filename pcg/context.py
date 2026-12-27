@@ -97,6 +97,12 @@ def window_text(
         for r in s.reasoning[j]:
             w(f"    {r}")
 
+    cuts = [t for t in (annotation.cuts if annotation is not None else a.cuts) if t0 <= t <= t1]
+    if cuts:
+        w("")
+        w(f"## Cuts, where the recording is not continuous ({len(cuts)})")
+        lines.extend(f"- {t:.3f}s" for t in cuts)
+
     if annotation is not None:
         spans = [x for x in annotation.spans if x.end >= t0 and x.start <= t1]
         w("")

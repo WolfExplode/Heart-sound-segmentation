@@ -65,7 +65,7 @@ def bpm_stats(times: np.ndarray, bpm: np.ndarray, start: float, end: float) -> D
     return out
 
 
-def _find_analysis(lib: analysis.Library, fingerprint: str) -> Optional[Path]:
+def find_analysis(lib: analysis.Library, fingerprint: str) -> Optional[Path]:
     return lib.latest(fingerprint, audio.CHANNEL_MIXED) or lib.latest(fingerprint)
 
 
@@ -98,22 +98,24 @@ class _Reader:
             if side is not None:
                 ann = annotation.load(side)
                 rec["source"] = "annotation"
-                _finish(rec, *annotation_bpm_curve(ann.spans, self.params), ann.duration_sec, self.start, self.end)
+                _finish(rec, *annotation_bpm_curve(ann.spans, self.params, ann.cuts), ann.duration_sec, self.start, self.end)
                 if rec["status"] == "ok" or self.source == "annotation":
                     return
                 rec.update(source=None, warnings=[])
             elif self.source == "annotation":
                 rec.update(status="error", error="no Annotation beside the recording")
                 return
-        saved = _find_analysis(self.lib, fp)
+        saved = find_analysis(self.lib, fp)
         if saved is None:
             rec["status"] = "not_analyzed"
             return
         a = analysis.load(saved)
+        a.stale_reasons = analysis.stale_reasons(a, self.params, self.code)
+        a.compare_cuts(annotation.cuts_for_recording(path, fp))
         gate = a.summary.get("gate") or {}
         rec.update(source="analysis", channel=a.channel, warnings=list(gate.get("reasons") or []),
                    confidence=(gate.get("metrics") or {}).get("confidence"),
-                   stale=bool(analysis.stale_reasons(a, self.params, self.code)))
+                   stale=a.is_stale)
         if rec["confidence"] is not None:
             rec["confidence"] = round(float(rec["confidence"]), 3)
         times, bpm = reported_bpm_series(a)

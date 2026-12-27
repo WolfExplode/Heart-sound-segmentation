@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, List, Optional
 
 from PySide6 import QtCore
 
-from pcg import annotation as an
+from pcg import annotation as an, batch
 from pcg.analysis import source_root
 
 
@@ -41,6 +42,15 @@ class Settings:
     @protected_folders.setter
     def protected_folders(self, folders: List[str]) -> None:
         self.set_json("protected_folders", folders)
+
+    @property
+    def filename_tags(self) -> List[str]:
+        """Tags the Run screen offers to put into filenames, in button order."""
+        return self.get_json("filename_tags", list(batch.DEFAULT_TAGS))
+
+    @filename_tags.setter
+    def filename_tags(self, tags: List[str]) -> None:
+        self.set_json("filename_tags", tags)
 
     @property
     def last_annotation_folder(self) -> Optional[Path]:
@@ -132,7 +142,7 @@ def reveal_in_folder(path: str) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class AnnotationDoc(QtCore.QObject):
-    """The Annotation being edited: spans + undo/redo + where it saves.
+    """The Annotation being edited: spans and cuts + undo/redo + where it saves.
 
     A Recording without an Annotation gets a draft seeded from the Analysis; it
     lives in memory until the first save.
@@ -145,52 +155,82 @@ class AnnotationDoc(QtCore.QObject):
         self.ann = ann
         self.path = path
         self.draft = draft
-        self._undo: List[an.Spans] = []
-        self._redo: List[an.Spans] = []
+        self._undo: List[an.Annotation] = []
+        self._redo: List[an.Annotation] = []
         # A draft is 'clean' until edited; its title still says [draft] until the first save.
-        self._saved_spans: an.Spans = ann.spans
+        self._saved = ann
+        self._seed = ann.spans
 
     @property
     def spans(self) -> an.Spans:
         return self.ann.spans
 
     @property
+    def cuts(self) -> an.Cuts:
+        return self.ann.cuts
+
+    @property
     def dirty(self) -> bool:
-        return self.ann.spans != self._saved_spans
+        return self.ann != self._saved
+
+    @property
+    def undo_depth(self) -> int:
+        return len(self._undo)
 
     def apply(self, edit: Callable[[an.Spans], an.Spans]) -> bool:
-        new = edit(self.ann.spans)
-        if new == self.ann.spans:
+        return self._set(self.ann.with_spans(edit(self.ann.spans)))
+
+    def apply_cuts(self, edit: Callable[[an.Cuts], an.Cuts]) -> bool:
+        return self._set(replace(self.ann, cuts=edit(self.ann.cuts)))
+
+    def _set(self, new: an.Annotation) -> bool:
+        if new == self.ann:
             return False
-        self._undo.append(self.ann.spans)
+        self._undo.append(self.ann)
         self._redo.clear()
-        self.ann = self.ann.with_spans(new)
+        self.ann = new
         self.changed.emit()
         return True
 
+    def reseed(self, spans: an.Spans) -> None:
+        """Give a draft whose sounds nobody edited those of a newer Analysis; its cuts stay."""
+        old = self._seed
+        if not self.draft or self.ann.spans != old:
+            return
+
+        def renewed(ann: an.Annotation) -> an.Annotation:
+            return ann.with_spans(spans) if ann.spans == old else ann
+
+        self.ann, self._saved, self._seed = renewed(self.ann), renewed(self._saved), spans
+        self._undo, self._redo = [renewed(x) for x in self._undo], [renewed(x) for x in self._redo]
+
     def undo(self) -> None:
         if self._undo:
-            self._redo.append(self.ann.spans)
-            self.ann = self.ann.with_spans(self._undo.pop())
+            self._redo.append(self.ann)
+            self.ann = self._undo.pop()
             self.changed.emit()
 
     def redo(self) -> None:
         if self._redo:
-            self._undo.append(self.ann.spans)
-            self.ann = self.ann.with_spans(self._redo.pop())
+            self._undo.append(self.ann)
+            self.ann = self._redo.pop()
             self.changed.emit()
 
     def save_to(self, path: Path) -> None:
         an.save(self.ann, path)
         self.path = path
         self.draft = False
-        self._saved_spans = self.ann.spans
+        self._saved = self.ann
         self.changed.emit()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Worker: the engine in a fresh process (picks up code edits)
 # ─────────────────────────────────────────────────────────────────────────────
+
+def _cuts_arg(cuts: an.Cuts) -> str:
+    return "--cuts=" + ",".join(str(t) for t in cuts)
+
 
 class AnalyzeWorker(QtCore.QObject):
     """Runs `python -m pcg analyze --progress-json` for one recording in a fresh process."""
@@ -215,21 +255,24 @@ class AnalyzeWorker(QtCore.QObject):
         return self.proc is not None and self.proc.state() != QtCore.QProcess.ProcessState.NotRunning
 
     def start(self, recording_path: str, library: str, *, channel: str,
-              start_sec: float) -> None:
+              start_sec: float, cuts: Optional[an.Cuts] = None) -> None:
+        """With *cuts* None, the process reads them from the Annotation beside the recording."""
         if self.running:
             return
         args = ["-m", "pcg", "--library", library, "analyze", recording_path, "--progress-json", "-v",
                 "--channel", channel, "--start", str(start_sec)]
+        if cuts is not None:
+            args.append(_cuts_arg(cuts))
         self._range_mode = False
         self.started.emit(recording_path)
         self._start_process(args)
 
     def start_range(self, recording_path: str, start: float, end: float, *,
-                    channel: str) -> None:
+                    channel: str, cuts: an.Cuts = ()) -> None:
         if self.running:
             return
         args = ["-m", "pcg", "reanalyze-range", recording_path, "--progress-json",
-                "--from", str(start), "--to", str(end), "--channel", channel]
+                "--from", str(start), "--to", str(end), "--channel", channel, _cuts_arg(cuts)]
         self._range_mode = True
         self._start_process(args)
 
