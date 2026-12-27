@@ -18,6 +18,7 @@ from .widgets import FormatCard, Segmented
 # format key -> (label, description, extension, file-name suffix)
 FORMATS: Dict[str, Tuple[str, str, str, str]] = {
     "csv": ("BPM CSV", "Time and BPM rows", ".csv", "_bpm"),
+    "rr": ("Beat intervals", "S1-S1 intervals for HRV tools", ".csv", "_rr"),
     "chart": ("BPM/time graph", "BPM over the waveform", ".png", "_chart"),
     "context": ("Window text", "The visible window, for an LLM", ".txt", "_window"),
 }
@@ -183,13 +184,13 @@ class ExportDialog(QtWidgets.QDialog):
 
     def _format_changed(self, fmt: str) -> None:
         self.fmt = fmt
-        self._set_row("source", fmt in ("csv", "chart"))
-        self._set_row("range", fmt in ("csv", "chart", "context"))
-        self._set_row("time", fmt == "csv")
+        self._set_row("source", fmt in ("csv", "rr", "chart"))
+        self._set_row("range", fmt in ("csv", "rr", "chart", "context"))
+        self._set_row("time", fmt in ("csv", "rr"))
         self._set_row("bpm_axis", fmt == "chart")
         # Offer only what exists: a loop region, an open Annotation; "whole" is for the BPM exports only.
         self.range.set_enabled("region", self.has_region, "Shift+drag a loop region first")
-        self.range.set_enabled("whole", fmt in ("csv", "chart"), "Only the BPM exports can cover the whole recording")
+        self.range.set_enabled("whole", fmt != "context", "The window text cannot cover the whole recording")
         if not self.range.is_enabled(self.range.value()):
             self.range.set_value("visible")
         self.source.set_enabled("annotation", self.has_annotation, "No Annotation is open")

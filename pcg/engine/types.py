@@ -274,6 +274,9 @@ class MetricsResult:
     peak_bpm_time_sec: Optional[float] = None
     recovery_end_time_sec: Optional[float] = None
     uncertain_bpm: Optional[np.ndarray] = None  # the curve where the beats are doubtful, NaN elsewhere
+    rr_times: Optional[np.ndarray] = None  # seconds, at the end of each finely timed S1-S1 interval
+    rr_sec: Optional[np.ndarray] = None
+    rr_used: Optional[np.ndarray] = None  # which of those intervals HRV counts
 
     @property
     def full_bpm(self) -> np.ndarray:

@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 BPM = "BPM"
 UNCERTAIN_BPM = "Uncertain BPM"  # the same curve where the detector doubts its beats
+RR_ALL = "RR interval"  # between finely timed S1 sounds
+RR_USED = "RR interval used for HRV"
 
 LANE_SIGNAL = "signal"
 LANE_STATES = "states"
@@ -389,6 +391,9 @@ def collect_traces(
         if m.uncertain_bpm is not None and np.isfinite(m.uncertain_bpm).any():
             line(UNCERTAIN_BPM, "Result", LANE_BPM, m.bpm_times, m.uncertain_bpm, unit="BPM", visible=True, estimate=True)
         points("Instant BPM", "Result", LANE_BPM, m.bpm_times_raw, m.instant_bpm_raw, unit="BPM")
+        if m.rr_sec is not None:
+            points(RR_ALL, "Result", LANE_INTERVALS, m.rr_times, m.rr_sec, unit="s", role=ROLE_NEUTRAL)
+            points(RR_USED, "Result", LANE_INTERVALS, m.rr_times[m.rr_used], m.rr_sec[m.rr_used], unit="s")
         et, esys, edia = expected_intervals_from_bpm(m.bpm_times, m.full_bpm, cfg.timeline)
         line("Expected systole from BPM", "Result", LANE_INTERVALS, et, esys, unit="s", role=ROLE_SYSTOLE, estimate=True)
         line("Expected diastole from BPM", "Result", LANE_INTERVALS, et, edia, unit="s", role=ROLE_DIASTOLE, estimate=True)

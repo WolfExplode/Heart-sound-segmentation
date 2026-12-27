@@ -4,7 +4,7 @@
     reanalyze-range RECORDING --from S --to S  rerun a selection, return labels as JSON
     query    PATHS...                          heart rate per Recording as JSON or CSV, for agents
     inspect  RECORDING --from S --to S         text dump of a window
-    export   RECORDING ...                     BPM CSV / chart / summary
+    export   RECORDING ...                     BPM CSV / beat-interval CSV / chart / summary
     rename   PATHS...                          write each recording's BPM into its filename
     app      [PATHS...] [--analyze]            open the desktop workspace (default)
 """
@@ -19,7 +19,7 @@ import sys
 from typing import List, Optional
 
 from pcg import analysis, annotation, audio, batch, context, export, query
-from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv
+from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv, write_rr_csv
 
 
 def _utf8_stdio() -> None:
@@ -176,6 +176,10 @@ def _bpm_series(args, a: analysis.Analysis, *, smoothed: bool = False):
         raise SystemExit(str(exc)) from exc
 
 
+def _signal(args, a: analysis.Analysis):
+    return audio.engine_signals(args.recording, a.channel)[0][1]
+
+
 def cmd_export(args) -> int:
     lib = _library(args)
     a = open_latest(args.recording, lib, args.channel)
@@ -183,8 +187,23 @@ def cmd_export(args) -> int:
         t, b, header = _bpm_series(args, a, smoothed=False)
         write_bpm_csv(Path(args.bpm_csv), t, b, header)
         print(f"wrote {args.bpm_csv}")
+    if args.rr_csv:
+        annotated = args.source == "annotation"
+        try:
+            t, rr, used = export.resolve_rr_series(
+                a, source=args.source,
+                annotation_spans=_load_annotation_spans(args.recording, a) if annotated else None,
+                signal=_signal(args, a) if annotated else None,
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        write_rr_csv(Path(args.rr_csv), t, rr, used)
+        print(f"wrote {args.rr_csv}")
     if args.summary:
-        Path(args.summary).write_text(summary_text(a), encoding="utf-8")
+        hrv = None
+        if args.source == "annotation":
+            hrv = export.annotation_hrv(_load_annotation_spans(args.recording, a), _signal(args, a), a.params)
+        Path(args.summary).write_text(summary_text(a, hrv), encoding="utf-8")
         print(f"wrote {args.summary}")
     if args.chart:
         from pcg.app.chart import render_bpm_chart
@@ -278,9 +297,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--traces", default=None)
     p.set_defaults(func=cmd_inspect)
 
-    p = sub.add_parser("export", help="export BPM CSV / summary / BPM chart")
+    p = sub.add_parser("export", help="export BPM CSV / beat-interval CSV / summary / BPM chart")
     p.add_argument("recording")
     p.add_argument("--bpm-csv")
+    p.add_argument("--rr-csv", help="one row per S1-S1 interval, in ms, for HRV tools")
     p.add_argument("--source", choices=("analysis", "annotation"), default="analysis")
     p.add_argument("--summary")
     p.add_argument("--chart")

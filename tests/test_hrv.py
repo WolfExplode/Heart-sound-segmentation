@@ -1,10 +1,13 @@
 """HRV must describe real beat-to-beat timing, not detection mistakes or interpolated beats."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from pcg.engine import EngineConfig
+from pcg.engine.beat_timing import refine_beat_times
 from pcg.engine.config import MetricsConfig
 from pcg.engine.metrics import beat_support, calculate_global_hrv_frequency, calculate_metrics, calculate_windowed_hrv
 
@@ -43,7 +46,8 @@ def test_detection_mistakes_do_not_inflate_hrv(damage):
         bad = clean.copy()
         bad[200:] += 10 * SR
     a, b = _summary(clean), _summary(bad)
-    assert b["avg_sdnn"] == pytest.approx(a["avg_sdnn"], rel=0.05)
+    assert b["sdnn_ms"] == pytest.approx(a["sdnn_ms"], rel=0.05)
+    assert b["rmssd_ms"] == pytest.approx(a["rmssd_ms"], rel=0.05)
     assert b["avg_rmssdc"] == pytest.approx(a["avg_rmssdc"], rel=0.05)
     assert b["valid_interval_pct"] < a["valid_interval_pct"] == 100.0
 
@@ -154,3 +158,63 @@ def test_a_mostly_doubtful_curve_is_marked_but_still_gives_figures():
     m = calculate_metrics(peaks, SR, duration, support=beat_support(peaks, SR, probs, 100))
     assert m.uncertain_fraction > 0.8 and np.isfinite(m.smoothed_bpm).any()
     assert m.bpm_summary["max_bpm"] == pytest.approx(np.nanmax(m.full_bpm))
+
+
+def test_summary_figures_follow_the_usual_definitions():
+    peaks = _peaks(_noisy_rr(100))
+    rr = np.diff(peaks) / SR * 1000.0
+    out = _summary(peaks)
+    assert out["mean_rr_ms"] == pytest.approx(np.mean(rr))
+    assert out["sdnn_ms"] == pytest.approx(np.std(rr))
+    assert out["rmssd_ms"] == pytest.approx(np.sqrt(np.mean(np.diff(rr) ** 2)))
+    assert out["pnn50_pct"] == pytest.approx(100.0 * np.mean(np.abs(np.diff(rr)) > 50.0 + 1e-6))
+
+
+def test_long_recordings_average_five_minute_segments():
+    # Each five minutes is steady, so SDNN over the whole recording would mostly measure the change between them.
+    rr = np.r_[0.9 + 0.01 * (-1.0) ** np.arange(334), 0.6 + 0.01 * (-1.0) ** np.arange(500)]
+    assert _summary(_peaks(rr))["sdnn_ms"] == pytest.approx(10.0, rel=0.05)
+
+
+def test_doubtful_beats_are_left_out_of_hrv():
+    peaks = _peaks(_noisy_rr())
+    jittered = peaks.copy()
+    jittered[100:140] += np.rint(np.random.default_rng(1).normal(0, 0.03, 40) * SR).astype(np.int64)
+    support = np.ones(len(peaks) - 1)
+    support[99:141] = 0.5
+    clean, plain, doubted = _summary(peaks), _summary(jittered), _summary(jittered, support=support)
+    assert plain["rmssd_ms"] > 1.1 * clean["rmssd_ms"]
+    assert doubted["rmssd_ms"] == pytest.approx(clean["rmssd_ms"], rel=0.05)
+    assert doubted["valid_interval_pct"] < 90.0
+
+
+def test_beat_times_are_refined_to_the_sound():
+    rate, rng = 2000, np.random.default_rng(0)
+    true = np.cumsum(rng.uniform(0.7, 0.9, 80))
+    t = np.arange(int((true[-1] + 1.0) * rate)) / rate
+    audio = 0.01 * rng.standard_normal(len(t))
+    for beat in true:
+        near = np.abs(t - beat) < 0.06
+        audio[near] += np.sin(2 * np.pi * 50 * (t[near] - beat)) * np.exp(-(((t[near] - beat) / 0.02) ** 2))
+    rough = np.round((true + rng.normal(0, 0.004, len(true))) * 100) / 100  # the engine's 10 ms frames
+    fine = refine_beat_times(audio, rate, rough)
+    assert np.std(np.diff(rough - true)) > 0.004 > 0.001 > np.std(np.diff(fine - true))
+
+
+def test_annotation_hrv_skips_noisy_stretches_and_exports_intervals(tmp_path):
+    from pcg import annotation as an, export
+
+    beats = 1.0 + np.cumsum(_noisy_rr(100))
+    spans = tuple(an.Span("S1", b - 0.05, b + 0.05) for b in beats)
+    noisy = an.Span("noisy", beats[40] + 0.2, beats[43] - 0.2)
+    spans = tuple(sorted(spans + (noisy,), key=lambda s: s.start))
+    hrv = export.annotation_hrv(spans)
+    assert hrv["valid_interval_pct"] == pytest.approx(100.0 * 96 / 99)
+    assert hrv["mean_rr_ms"] == pytest.approx(1000 * np.mean(np.delete(np.diff(beats), [40, 41, 42])))
+
+    a = SimpleNamespace(params={})
+    t, rr, used = export.resolve_rr_series(a, source="annotation", annotation_spans=spans)
+    export.write_rr_csv(tmp_path / "rr.csv", t, rr, used)
+    rows = (tmp_path / "rr.csv").read_text(encoding="utf-8").splitlines()
+    assert rows[0] == "time_sec,rr_ms,used_for_hrv" and len(rows) == 100
+    assert sum(row.endswith(",0") for row in rows) == 3

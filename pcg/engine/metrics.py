@@ -26,6 +26,7 @@ _VLF_HZ = (0.003, 0.04)
 _LF_HZ = (0.04, 0.15)
 _HF_HZ = (0.15, 0.40)
 _GLOBAL_SEGMENT_SEC = 300.0
+_MIN_SEGMENT_INTERVALS = 20
 
 
 @dataclass(frozen=True)
@@ -38,8 +39,10 @@ class _RrSeries:
     valid: np.ndarray
 
 
-def _rr_series(s1_peaks: np.ndarray, sample_rate: int, cfg: MetricsConfig) -> _RrSeries:
-    """Mark intervals usable for HRV: plausible length, close to the local median.
+def _rr_series(
+    s1_peaks: np.ndarray, sample_rate: int, cfg: MetricsConfig, trusted: Optional[np.ndarray] = None,
+) -> _RrSeries:
+    """Mark intervals usable for HRV: plausible length, close to the local median, and *trusted*.
 
     One missed or extra beat changes RMSSD far more than real variability does,
     so such intervals are excluded instead of being averaged in.
@@ -52,19 +55,31 @@ def _rr_series(s1_peaks: np.ndarray, sample_rate: int, cfg: MetricsConfig) -> _R
     if len(idx):
         local = median_filter(rr[idx], size=11, mode="nearest")
         valid[idx] = np.abs(rr[idx] - local) <= cfg.hrv_max_rr_deviation * local
+    if trusted is not None:
+        valid &= np.asarray(trusted, dtype=bool)
     return _RrSeries(start=t[:-1], end=t[1:], rr_ms=rr * 1000.0, valid=valid)
 
 
-def _band_powers(rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsConfig) -> Optional[Dict[str, float]]:
-    """VLF/LF/HF power (ms^2) of the valid intervals inside one time window, or None if too few."""
+def _segment(rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsConfig) -> Optional[slice]:
+    """The intervals inside one time window, or None if the usable ones do not cover enough of it."""
     lo = int(np.searchsorted(rr.start, start_sec, side="left"))
     hi = int(np.searchsorted(rr.end, start_sec + length_sec, side="right"))
     if hi <= lo:
         return None
     ok = rr.valid[lo:hi]
-    t, y = rr.end[lo:hi][ok], rr.rr_ms[lo:hi][ok]
-    if len(y) < 20 or float(np.sum(y)) / 1000.0 < cfg.hrv_min_valid_fraction * length_sec:
+    covered = float(np.sum(rr.rr_ms[lo:hi][ok])) / 1000.0
+    if ok.sum() < _MIN_SEGMENT_INTERVALS or covered < cfg.hrv_min_valid_fraction * length_sec:
         return None
+    return slice(lo, hi)
+
+
+def _band_powers(rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsConfig) -> Optional[Dict[str, float]]:
+    """VLF/LF/HF power (ms^2) of the valid intervals inside one time window, or None if too few."""
+    inside = _segment(rr, start_sec, length_sec, cfg)
+    if inside is None:
+        return None
+    ok = rr.valid[inside]
+    t, y = rr.end[inside][ok], rr.rr_ms[inside][ok]
     t = t - t[0]
     # Remove the mean and the heart-rate trend; either would leak into the low bands.
     y = y - np.polyval(np.polyfit(t, y, 1), t)
@@ -84,6 +99,30 @@ def _ratio(lf: float, hf: float) -> float:
     return lf / hf if hf > 0 else float("nan")
 
 
+def _time_domain(rr: _RrSeries, cfg: MetricsConfig) -> Dict[str, float]:
+    """SDNN, RMSSD, pNN50 and mean interval as usually defined: over five minutes, or all of a shorter recording.
+
+    A longer recording gives the average of its five-minute segments, leaving out a last incomplete one.
+    """
+    if not len(rr.rr_ms):
+        return {}
+    first, last = float(rr.start[0]), float(rr.end[-1])
+    length = min(_GLOBAL_SEGMENT_SEC, last - first)
+    rows = []
+    for k in range(int((last - first) // length) if length > 0 else 0):
+        # A whole short recording must not lose its last interval to rounding.
+        inside = _segment(rr, first + k * length, length + 1e-9, cfg)
+        if inside is None:
+            continue
+        ok, ms = rr.valid[inside], rr.rr_ms[inside]
+        diffs = np.diff(ms)[ok[:-1] & ok[1:]]
+        if len(diffs):
+            rows.append((np.mean(ms[ok]), np.std(ms[ok]), np.sqrt(np.mean(diffs**2)), 100.0 * np.mean(np.abs(diffs) > 50.0 + 1e-6)))
+    if not rows:
+        return {}
+    return dict(zip(("mean_rr_ms", "sdnn_ms", "rmssd_ms", "pnn50_pct"), np.mean(rows, axis=0).tolist()))
+
+
 def _empty_hrv() -> WindowedHrv:
     empty = np.empty(0, dtype=np.float64)
     return WindowedHrv(time=empty, rmssdc=empty, sdnn=empty, bpm=empty)
@@ -93,6 +132,7 @@ def calculate_windowed_hrv(
     s1_peaks: np.ndarray,
     sample_rate: int,
     cfg: MetricsConfig = MetricsConfig(),
+    trusted: Optional[np.ndarray] = None,
 ) -> WindowedHrv:
     """Sliding HRV; windows without enough clean intervals are NaN rather than misleading."""
     win = int(cfg.hrv_window_size_beats)
@@ -100,7 +140,7 @@ def calculate_windowed_hrv(
     if len(s1_peaks) <= win or sample_rate <= 0:
         return _empty_hrv()
 
-    rr = _rr_series(s1_peaks, sample_rate, cfg)
+    rr = _rr_series(s1_peaks, sample_rate, cfg, trusted)
     starts = np.arange(0, len(rr.rr_ms) - win + 1, step)
     # LF needs about two minutes of data, far longer than the beat window at exercise heart rates.
     freq_sec = float(cfg.hrv_frequency_window_sec)
@@ -143,11 +183,12 @@ def calculate_global_hrv_frequency(
     s1_peaks: np.ndarray,
     sample_rate: int,
     cfg: MetricsConfig = MetricsConfig(),
+    trusted: Optional[np.ndarray] = None,
 ) -> Optional[Dict[str, float]]:
     """Band powers averaged over the recording's clean five-minute segments."""
     if len(s1_peaks) < 2 or sample_rate <= 0:
         return None
-    rr = _rr_series(s1_peaks, sample_rate, cfg)
+    rr = _rr_series(s1_peaks, sample_rate, cfg, trusted)
     first, last = float(rr.start[0]), float(rr.end[-1])
     if last - first < cfg.hrv_global_min_duration_sec:
         return None
@@ -160,6 +201,43 @@ def calculate_global_hrv_frequency(
     out["total_power"] = out["vlf_power"] + out["lf_power"] + out["hf_power"]
     out["lf_hf_ratio"] = _ratio(out["lf_power"], out["hf_power"])
     return out
+
+
+def usable_intervals(
+    beat_times: np.ndarray, cfg: MetricsConfig = MetricsConfig(), trusted: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Which of the intervals between *beat_times* (seconds) HRV counts."""
+    return _rr_series(beat_times, 1, cfg, trusted).valid
+
+
+def calculate_hrv(
+    beat_times: np.ndarray,
+    cfg: MetricsConfig = MetricsConfig(),
+    trusted: Optional[np.ndarray] = None,
+) -> Tuple[WindowedHrv, Optional[Dict[str, float]], Dict[str, float]]:
+    """Sliding series, whole-recording band powers and summary figures from S1 times in seconds.
+
+    *trusted* holds one flag per interval; an untrusted one is left out like a missed beat.
+    """
+    times = np.asarray(beat_times, dtype=np.float64)
+    if len(times) < 2:
+        return _empty_hrv(), None, {}
+    rr = _rr_series(times, 1, cfg, trusted)
+    windowed = calculate_windowed_hrv(times, 1, cfg, trusted)
+    overall = (
+        calculate_global_hrv_frequency(times, 1, cfg, trusted)
+        if cfg.enable_hrv_frequency_domain else None
+    )
+    summary: Dict[str, float] = {"valid_interval_pct": 100.0 * float(np.mean(rr.valid)), **_time_domain(rr, cfg)}
+    if not windowed.empty:
+        summary["avg_rmssdc"] = _nanmean(windowed.rmssdc)
+        if windowed.lf_hf_ratio is not None:
+            summary["avg_lf_power"] = _nanmean(windowed.lf_power)
+            summary["avg_hf_power"] = _nanmean(windowed.hf_power)
+            summary["avg_lf_hf_ratio"] = _nanmean(windowed.lf_hf_ratio)
+    if overall is not None:
+        summary.update({f"global_{k}": v for k, v in overall.items()})
+    return windowed, overall, summary
 
 
 def filter_instant_bpm_mad(
@@ -306,6 +384,7 @@ def calculate_metrics(
     *,
     apply_mad_filter: bool = True,
     support: Optional[np.ndarray] = None,
+    beat_times: Optional[np.ndarray] = None,
 ) -> Optional[MetricsResult]:
     """Compute unified BPM raster, recovery window, and HRV from final S1 beats.
 
@@ -313,6 +392,9 @@ def calculate_metrics(
     line drawn over missing data for a measurement. With *support* (see ``beat_support``), doubtful
     stretches move to ``uncertain_bpm`` and, unless they are most of the curve, do not count towards the
     BPM summary or the peak.
+
+    HRV uses *beat_times*, the S1 sounds timed finely in seconds (see ``refine_beat_times``), if given.
+    It never counts an interval at a doubtful beat, however much of the recording that leaves out.
     """
     peaks = np.asarray(s1_peaks, dtype=np.int64)
     if len(peaks) < 2 or sample_rate <= 0:
@@ -340,27 +422,17 @@ def calculate_metrics(
 
     peak_t, rec_end = find_recovery_window(t_grid, reported, cfg)
 
-    whrv = calculate_windowed_hrv(peaks, sample_rate, cfg)
-    gfreq = (
-        calculate_global_hrv_frequency(peaks, sample_rate, cfg)
-        if cfg.enable_hrv_frequency_domain else None
-    )
+    hrv_times = peak_times if beat_times is None else np.asarray(beat_times, dtype=np.float64)
+    unsure = _doubtful(peak_times, peak_times, support, cfg)
+    trusted = ~(unsure[:-1] | unsure[1:])
+    whrv, gfreq, hrv = calculate_hrv(hrv_times, cfg, trusted)
 
     hrv_summary: Dict[str, Any] = {}
     if len(trusted_at_beats):
         hrv_summary["avg_bpm"] = float(np.mean(trusted_at_beats))
         hrv_summary["min_bpm"] = float(np.min(trusted_at_beats))
         hrv_summary["max_bpm"] = float(np.max(trusted_at_beats))
-        hrv_summary["valid_interval_pct"] = 100.0 * float(np.mean(_rr_series(peaks, sample_rate, cfg).valid))
-    if not whrv.empty:
-        hrv_summary["avg_rmssdc"] = _nanmean(whrv.rmssdc)
-        hrv_summary["avg_sdnn"] = _nanmean(whrv.sdnn)
-        if cfg.enable_hrv_frequency_domain and whrv.lf_hf_ratio is not None:
-            hrv_summary["avg_lf_power"] = _nanmean(whrv.lf_power)
-            hrv_summary["avg_hf_power"] = _nanmean(whrv.hf_power)
-            hrv_summary["avg_lf_hf_ratio"] = _nanmean(whrv.lf_hf_ratio)
-    if gfreq is not None:
-        hrv_summary.update({f"global_{k}": v for k, v in gfreq.items()})
+    hrv_summary.update(hrv)
 
     return MetricsResult(
         bpm_times_raw=bpm_times_raw,
@@ -374,4 +446,7 @@ def calculate_metrics(
         peak_bpm_time_sec=peak_t,
         recovery_end_time_sec=rec_end,
         uncertain_bpm=uncertain_bpm,
+        rr_times=hrv_times[1:],
+        rr_sec=np.diff(hrv_times),
+        rr_used=usable_intervals(hrv_times, cfg, trusted),
     )

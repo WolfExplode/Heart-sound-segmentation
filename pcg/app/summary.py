@@ -2,15 +2,17 @@
 from datetime import datetime
 from html import escape
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from pcg.analysis import Analysis
+from pcg.export import BPM_SUMMARY_KEYS
 
 from . import theme
 
 HRV_LABELS = {
     "avg_bpm": "Mean BPM", "min_bpm": "Min BPM", "max_bpm": "Max BPM", "avg_rmssdc": "RMSSDc",
-    "avg_sdnn": "SDNN", "avg_lf_power": "LF power", "avg_hf_power": "HF power", "avg_lf_hf_ratio": "LF/HF",
+    "mean_rr_ms": "Mean interval (ms)", "sdnn_ms": "SDNN (ms)", "rmssd_ms": "RMSSD (ms)", "pnn50_pct": "pNN50 (%)",
+    "avg_sdnn": "SDNN, 40 beats", "avg_lf_power": "LF power", "avg_hf_power": "HF power", "avg_lf_hf_ratio": "LF/HF",
     "valid_interval_pct": "Clean beat intervals (%)",
     "global_vlf_power": "VLF power (5 min)", "global_lf_power": "LF power (5 min)",
     "global_hf_power": "HF power (5 min)", "global_total_power": "Total power (5 min)",
@@ -19,7 +21,8 @@ HRV_LABELS = {
 RUN_SETTING_LABELS = {"analysis_start_sec": "Skipped start (s)"}
 
 
-def summary_html(a: Analysis, path: str) -> str:
+def summary_html(a: Analysis, path: str, annotation_hrv: Optional[Dict[str, float]] = None) -> str:
+    """The panel's HTML. With *annotation_hrv*, the HRV figures are those from the Annotation."""
     bpm = (a.summary or {}).get("bpm") or {}
     gate = (a.summary or {}).get("gate") or {}
     hrv = (a.summary or {}).get("hrv") or {}
@@ -44,7 +47,10 @@ def summary_html(a: Analysis, path: str) -> str:
         card("Range", f"{bpm['min_bpm']:.0f}–{bpm['max_bpm']:.0f}" if bpm else "—"),
         card("Defects", str(len(a.defects)), theme.TONES["issue"][0] if a.defects else theme.TEXT),
     )) + "</tr></table>"
-    hrv_rows = [(HRV_LABELS.get(k, k.replace("_", " ").capitalize()), f"{v:.4g}", True) for k, v in hrv.items()]
+    shown = hrv if annotation_hrv is None else annotation_hrv
+    hrv_rows = [(HRV_LABELS.get(k, k.replace("_", " ").capitalize()), f"{v:.4g}", True)
+                for k, v in shown.items() if k not in BPM_SUMMARY_KEYS]
+    hrv_title = "HRV" if annotation_hrv is None else "HRV (from your labels)"
     gate_text = "Failed: " + "; ".join(gate.get("reasons") or []) if gate.get("failed") else "Passed"
     run_rows = [
         ("Algorithm", a.algorithm_used, False),
@@ -68,4 +74,4 @@ def summary_html(a: Analysis, path: str) -> str:
         ("Fingerprint", a.fingerprint[:16], True),
     ]
     return (f"<body style='color:{theme.TEXT}'>{cards}"
-            + section("HRV", hrv_rows) + section("Run", run_rows) + section("File", file_rows) + "</body>")
+            + section(hrv_title, hrv_rows) + section("Run", run_rows) + section("File", file_rows) + "</body>")

@@ -8,6 +8,7 @@ Coordinates four dedicated subsystems:
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import threading
 from typing import Dict, List, Optional, Tuple
@@ -177,6 +178,7 @@ class Workspace(QtWidgets.QWidget):
         self._build_shortcuts()
         self._timer = QtCore.QTimer(self, interval=33, timeout=self._tick)
         self._timer.start()
+        self._hrv_audio = (None, None)  # (recording and channel, their AudioSignal)
         self._issues_timer = QtCore.QTimer(self, singleShot=True, interval=150, timeout=self._refresh_issues)
         self._bpm_held = False
         self._bpm_readout = CursorReadout(self.lanes["bpm"].widget.viewport())
@@ -1232,6 +1234,26 @@ class Workspace(QtWidgets.QWidget):
     def _refresh_issues(self) -> None:
         if self.analysis is not None:
             self.issues_panel.set_issues(self.analysis.defects, self.disagreements)
+            self._refresh_summary()
+
+    def _hrv_signal(self):
+        """The audio that Annotation beats are timed on, or None if it cannot be read."""
+        key = (self.path, self.analysis.channel)
+        if self._hrv_audio[0] != key:
+            try:
+                signal = pcg_audio.engine_signals(*key)[0][1]
+            except Exception:
+                logging.warning("Could not read %s to time the Annotation's beats", self.path, exc_info=True)
+                signal = None
+            self._hrv_audio = (key, signal)
+        return self._hrv_audio[1]
+
+    def _refresh_summary(self) -> None:
+        """HRV comes from the Annotation once it is loaded from a file or edited, else from the Analysis."""
+        hrv = None
+        if self.doc is not None and (self.doc.dirty or not self.doc.draft):
+            hrv = export.annotation_hrv(self.doc.spans, self._hrv_signal(), self.analysis.params)
+        self.summary_text.setHtml(summary_html(self.analysis, self.path, hrv))
 
     def _jump_to_issue(self, a: float, b: float, message: str) -> None:
         self.center_on(a, b)
@@ -1257,7 +1279,7 @@ class Workspace(QtWidgets.QWidget):
         self.gate_badge.setToolTip("; ".join(gate.get("reasons") or []))
         self.stale_badge.setVisible(bool(a.stale_reasons))
         self.stale_badge.setToolTip("\n".join(a.stale_reasons) + "\nCtrl+R to re-run" if a.stale_reasons else "")
-        self.summary_text.setHtml(summary_html(a, self.path))
+        self._refresh_summary()
 
     # ─────────────────────────────────────────────────────────────────────
     # Background analysis workers, context copy, and export
@@ -1395,7 +1417,19 @@ class Workspace(QtWidgets.QWidget):
         a = self.analysis
         doc = getattr(self, "doc", None)
         t0, t1 = self._export_range(opts["range"])
-        if fmt in ("csv", "chart"):
+        if fmt == "rr":
+            use_ann = opts["source"] == "annotation" and doc is not None
+            try:
+                t, rr, used = export.resolve_rr_series(
+                    a,
+                    source="annotation" if use_ann else "analysis",
+                    annotation_spans=doc.spans if use_ann else None,
+                    signal=self._hrv_signal() if use_ann else None,
+                )
+            except ValueError as exc:
+                raise OSError(str(exc)) from exc
+            export.write_rr_csv(path, t, rr, used, opts["time_format"], t_range=(t0, t1))
+        elif fmt in ("csv", "chart"):
             use_ann = opts["source"] == "annotation" and doc is not None
             try:
                 t, bpm, header = export.resolve_bpm_series(

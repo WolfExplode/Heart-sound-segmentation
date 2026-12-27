@@ -17,7 +17,8 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
    end of every sound in that chain become the canonical `StateTimeline`, and each S2 the envelope shows is
    inaudible is marked `nominal_s2`.
 4. **Metrics & Defects (`pcg.engine.metrics`, `pcg.engine.defects`)**: single-clock BPM
-   (blank across gaps), recovery window, HRV, and structural invariant verification.
+   (blank across gaps), recovery window, HRV (from S1 times refined by `pcg.engine.beat_timing`), and structural
+   invariant verification.
 
 ## Domain Glossary
 

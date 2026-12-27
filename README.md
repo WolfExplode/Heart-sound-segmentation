@@ -70,6 +70,7 @@ Help → Keys lists the rest.
 ```powershell
 python -m pcg analyze inputs/ -j 8 --rename       # analyze, store in the library, tag filenames
 python -m pcg export rec.wav --bpm-csv bpm.csv --summary summary.txt --chart bpm.png
+python -m pcg export rec.wav --rr-csv beats.csv   # every S1-S1 interval, for other HRV tools
 python -m pcg inspect rec.wav --from 120 --to 126 # text dump of a window
 python -m pcg reanalyze-range rec.wav --from 120 --to 126
 python -m pcg rename inputs/                      # tag filenames from existing Analyses
@@ -127,10 +128,30 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
   curve is dashed and does not count towards the maximum, minimum, mean, CSV or `query` results. Recovery lines still
   use it, so that a brief doubtful stretch does not end them. If more than half of the curve is doubtful, all of
   it counts, and `query` says so. A solid line can still be wrong.
-- **HRV** uses only intervals that fit the local rhythm. Windows with
-  under 80% usable intervals are blank, and LF/HF needs two minutes of clean data. S1 timing error
-  still inflates beat-to-beat measures such as RMSSD in noisy recordings.
-- **RMSSDc** is RMSSD divided by the mean interval in seconds.
+- **HRV** comes from S1-S1 intervals, not from an ECG's R-R intervals, so report it as PCG-derived. Each S1 is
+  timed against the sound of the beats around it. Intervals that do not fit the local rhythm, or sit where the
+  detector doubts its beats, are left out, however much of the recording that is. Real irregular beats are left out
+  too, so do not use these figures to judge arrhythmia.
+- **SDNN, RMSSD, pNN50 and the mean interval** are computed over five minutes. A longer recording gives the average
+  of its five-minute segments, a shorter one a single figure for all of it. A segment needs 20 intervals covering
+  80% of it, or it is left out. Compare figures only between segments of similar length.
+- **RMSSDc** is RMSSD divided by the mean interval in seconds, over 40-beat windows, as is the SDNN curve.
+  LF/HF needs two minutes of clean data.
+- **Your labels** give the HRV in the summary panel once they are saved or edited, and in
+  `export --source annotation`. The HRV curves always show the Analysis.
+
+Typical (median) error against a simultaneous ECG, in people the models never trained on. The settings above
+were chosen on other people.
+
+| Recordings | SDNN | RMSSD | LF | HF |
+|---|---:|---:|---:|---:|
+| At rest, 60 s | 1.2% | 2.7% | | |
+| Exercise, 60 s | 5.7% | 35% | | |
+| Healthy adults before and after exercise, 30 s | 7.2% | 38% | | |
+| Rest and exercise, 120 s | | | 2.0% | 19% |
+
+So **RMSSD and HF from exercise recordings are not reliable**. Both sets are mainly or wholly healthy people, and
+stretches where the ECG rhythm was unsteady were not scored.
 
 ## Benchmarks
 
@@ -193,6 +214,7 @@ pcg/
     signal.py               AudioSignal -> ConditionedSignal (envelopes, noise floor, HF spans, 100 Hz spectrogram)
     models/                 FrameNet, two averaged networks: S1 / systole / S2 / diastole probabilities, 100 per second, and its weights
     beats.py                Beats and the state timeline from the decoded cycles; checks each S2 is audible
+    beat_timing.py            Times each S1 finely, for HRV
     cycle_path.py           The decoder: best chain of cardiac cycles with a gradually changing tempo
     metrics.py              Single-clock BPM belief (blank across gaps), recovery window, HRV
     defects.py              Structural invariant checks & the warning for implausible BPM or unsure labels

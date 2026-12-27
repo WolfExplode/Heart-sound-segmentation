@@ -17,6 +17,7 @@ import numpy as np
 from .beats import detect_beats
 from .config import DEFAULT_CONFIG, EngineConfig
 from .defects import Defect, check_bpm_plausibility, find_defects
+from .beat_timing import refine_beat_times
 from .metrics import beat_support, calculate_metrics
 from .models import load_networks, predict_states
 from .signal import condition_signal
@@ -131,8 +132,13 @@ class Pipeline:
         else:
             support = beat_support(
                 detection.s1_peaks, signal.sample_rate, detection.state_probs, signal.frame_rate, cfg.metrics)
+            # Timed on the recording itself, on the engine's clock, which starts after any skipped start.
+            skipped = int(round(max(0.0, cfg.signal.analysis_start_sec) * audio.sample_rate))
+            beat_times = refine_beat_times(
+                audio.samples[skipped:], audio.sample_rate, detection.s1_peaks / signal.sample_rate)
             metrics = calculate_metrics(
-                detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics, support=support)
+                detection.s1_peaks, signal.sample_rate, signal.duration_sec, cfg.metrics, support=support,
+                beat_times=beat_times)
             quality = check_bpm_plausibility(
                 metrics.bpm_times_raw if metrics is not None else np.empty(0),
                 metrics.instant_bpm_raw if metrics is not None else np.empty(0),
