@@ -439,14 +439,11 @@ class PlotRenderer:
         marks[0].setPen(pg.mkPen(src[2], width=1.5))
         marks[0].setData([times[i] for *_, i in picks], [vals[i] for *_, i in picks])
         marks[0].setVisible(True)
-        (v0, v1), _ = lane.plot.getViewBox().viewRange()
         footer = []
         for key, word, i in picks:
             at, bpm = float(times[i]), float(vals[i])
             label = lane.items[key]
             label.setText(f"{word} {bpm:.1f} bpm · {clock_text(at)[:8]}{src[3]}")
-            frac = (at - v0) / max(1e-9, v1 - v0)
-            label.setAnchor((0.0 if frac < 0.12 else 1.0 if frac > 0.88 else 0.5, 1.35 if word == "max" else -0.35))
             label.setPos(at, bpm)
             label.setVisible(True)
             footer.append(
@@ -457,7 +454,20 @@ class PlotRenderer:
                     lambda at=at: on_jump(at),
                 )
             )
+        self.anchor_bpm_labels()
         lane.legend.set_footer(footer)
+
+    def anchor_bpm_labels(self) -> None:
+        """Keep the high/low labels inside the plot: one near its left or right edge extends inwards."""
+        lane = self.stack.lanes["bpm"]
+        v0, v1 = lane.plot.getViewBox().viewRange()[0]
+        for key, y in (("_bpm_max", 1.35), ("_bpm_min", -0.35)):
+            label = lane.items.get(key)
+            if label is not None and label.isVisible():
+                frac = (label.pos().x() - v0) / max(1e-9, v1 - v0)
+                anchor = pg.Point(0.0 if frac < 0.12 else 1.0 if frac > 0.88 else 0.5, y)
+                if anchor != label.anchor:
+                    label.setAnchor(anchor)
 
     def _set_bands(self, key: str, spans: Sequence[Tuple[float, float]], color: str, alpha: int) -> None:
         lane = self.stack.lanes["bpm"]

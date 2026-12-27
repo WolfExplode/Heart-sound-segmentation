@@ -7,8 +7,8 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import theme
-from .items import TimeAxis
-from .lanes import Lane, LaneViewBox
+from .items import PlotAxis, TimeAxis
+from .lanes import Lane, LaneViewBox, follow_line
 from .readout import ROW_ANN, ROW_DEF
 from .state import Settings
 from .theme import qcolor
@@ -84,7 +84,9 @@ class LaneStack:
         if name in self.lanes:
             return self.lanes[name]
         vb = LaneViewBox(self._owner, name)
-        plot = pg.PlotItem(viewBox=vb, axisItems={"bottom": TimeAxis("bottom")})
+        # pyqtgraph would move the contents only while painting, which makes it paint every change of range twice.
+        vb.sigRangeChanged.connect(lambda *_: vb.updateMatrix() if self.is_visible(name) else None)
+        plot = pg.PlotItem(viewBox=vb, axisItems={"left": PlotAxis("left"), "bottom": TimeAxis("bottom")})
         plot.hideButtons()
         left = plot.getAxis("left")
         left.setWidth(AXIS_WIDTH)
@@ -319,6 +321,12 @@ class LaneStack:
     def set_playhead(self, t: float) -> None:
         for lane in self.lanes.values():
             lane.playhead.setValue(t)
+
+    def follow_playhead(self, t: float) -> None:
+        """``set_playhead`` for every tick of the timer: skips the lanes on which nothing would visibly move."""
+        for name, lane in self.lanes.items():
+            if self.is_visible(name):
+                follow_line(lane.playhead, lane.plot.getViewBox(), t)
 
     def set_region(self, region: Optional[Tuple[float, float]]) -> None:
         for lane in self.lanes.values():

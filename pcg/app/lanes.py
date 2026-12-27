@@ -26,6 +26,13 @@ class Lane:
     region: Optional[pg.LinearRegionItem] = None
 
 
+def follow_line(line: pg.InfiniteLine, vb: pg.ViewBox, t: float) -> None:
+    """Move a vertical *line* to *t*, unless that is less than a quarter of a pixel away in the current view."""
+    t0, t1 = vb.viewRange()[0]
+    if abs(t - line.value()) * vb.width() >= 0.25 * (t1 - t0):
+        line.setValue(t)
+
+
 def whole_data_bounds(item: pg.PlotDataItem):
     """dataBounds over the full series: with view clipping on, pyqtgraph's own bounds follow the visible
     window, which would make an auto-ranged y-axis rescale while panning."""

@@ -34,7 +34,7 @@ from .export_dialog import ExportDialog
 from .gain_editor import GainEditor
 from .hrv_overlay import HRV_RMSSD, HRV_SDNN
 from .issues_panel import IssuesPanel
-from .items import TimeAxis
+from .items import PlotAxis, TimeAxis
 from .lane_stack import (
     AXIS_WIDTH,
     DEFAULT_LANES,
@@ -43,7 +43,7 @@ from .lane_stack import (
     STATES_DEFAULT_HEIGHT,
     LaneStack,
 )
-from .lanes import Lane, OverviewViewBox
+from .lanes import Lane, OverviewViewBox, follow_line
 from .media_loader import ORIGINAL_ENVELOPE, RecordingMedia
 from .plot_renderer import (
     ANN_BPM,
@@ -302,7 +302,7 @@ class Workspace(QtWidgets.QWidget):
             on_legend_hovered=PlotRenderer.highlight,
             on_lane_toggle_requested=self.set_lane_visible,
             on_main_range_changed=self._main_range_changed,
-            on_bpm_range_changed=self._update_bpm_extremes,
+            on_bpm_range_changed=self._bpm_range_changed,
             signal_y_range=self._signal_y_range,
         )
         self.lanes: Dict[str, Lane] = self.lane_stack.lanes
@@ -341,7 +341,8 @@ class Workspace(QtWidgets.QWidget):
             chips.addWidget(w)
 
         # Overview strip
-        self.overview = pg.PlotItem(viewBox=OverviewViewBox(self), axisItems={"bottom": TimeAxis("bottom")})
+        self.overview = pg.PlotItem(
+            viewBox=OverviewViewBox(self), axisItems={"left": PlotAxis("left"), "bottom": TimeAxis("bottom")})
         self.overview.setMouseEnabled(x=False, y=False)
         self.overview.setMenuEnabled(False)
         self.overview.hideButtons()
@@ -891,6 +892,11 @@ class Workspace(QtWidgets.QWidget):
         self.recovery_editor.draw()
         self.renderer.update_bpm_extremes(self.analysis, on_jump=lambda at: self.center_on(at, at))
 
+    def _bpm_range_changed(self) -> None:
+        """Panning and zooming move what is drawn by themselves; only labels at the edges need turning."""
+        self.recovery_editor.hover_label.hide()
+        self.renderer.anchor_bpm_labels()
+
     def _draw_annotation(self) -> None:
         spans = self.doc.spans if self.doc else ()
         self.renderer.draw_annotation(spans, self.disagreements, self.selected)
@@ -985,8 +991,8 @@ class Workspace(QtWidgets.QWidget):
         if not self.player.loaded:
             return
         t = self.player.position
-        self.lane_stack.set_playhead(t)
-        self.overview_playhead.setValue(t)
+        self.lane_stack.follow_playhead(t)
+        follow_line(self.overview_playhead, self.overview.getViewBox(), t)
 
     def player_toggle(self) -> None:
         self.player.toggle()
@@ -1028,6 +1034,9 @@ class Workspace(QtWidgets.QWidget):
 
     def seek(self, x: float) -> None:
         self.player.seek(x)
+        if self.player.loaded:
+            self.lane_stack.set_playhead(self.player.position)
+            self.overview_playhead.setValue(self.player.position)
         self._tick()
 
     def delete_selection(self) -> None:

@@ -1,20 +1,24 @@
-"""PyQtGraph items for spans: state rows and translucent time bands.
+"""PyQtGraph items drawn fast enough to pan smoothly: axes, envelopes, state rows and translucent time bands.
 
-Both draw only what is in view. When more spans are visible than there are pixels,
-rows are rasterised per pixel column (one QImage per paint) instead of painting
-tens of thousands of rectangles.
+All draw only what is in view, and of that only what Qt asks to have repainted: the moving playhead
+uncovers a strip a few pixels wide many times a second. When many spans are visible, rows are
+rasterised per pixel column (one QImage per paint) instead of painting tens of thousands of rectangles.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
+import math
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6 import QtCore, QtGui
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import theme
 from .theme import qcolor
+
+
+_EXPOSED = QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemUsesExtendedStyleOption  # paint() gets the exact exposedRect
 
 
 @dataclass
@@ -56,6 +60,7 @@ class SpanRowsItem(pg.GraphicsObject):
 
     def __init__(self, rows: Optional[List[SpanRow]] = None):
         super().__init__()
+        self.setFlag(_EXPOSED)
         self.rows: List[SpanRow] = rows or []
         self._bounds = QtCore.QRectF()
         self._update_bounds()
@@ -71,7 +76,7 @@ class SpanRowsItem(pg.GraphicsObject):
     def boundingRect(self) -> QtCore.QRectF:
         return self._bounds
 
-    def paint(self, p: QtGui.QPainter, *_args) -> None:
+    def paint(self, p: QtGui.QPainter, opt, *_args) -> None:
         vb = self.getViewBox()
         if vb is None:
             return
@@ -79,7 +84,7 @@ class SpanRowsItem(pg.GraphicsObject):
         px_w = max(1, int(vb.width()))
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
         for row in self.rows:
-            paint_row(p, row, t0, t1, px_w, row.y0, row.y1)
+            paint_row(p, row, t0, t1, px_w, row.y0, row.y1, opt.exposedRect)
 
 
 class BandsItem(pg.GraphicsObject):
@@ -87,6 +92,7 @@ class BandsItem(pg.GraphicsObject):
 
     def __init__(self, starts, ends, color: str, alpha: int = 60):
         super().__init__()
+        self.setFlag(_EXPOSED)
         self.row = SpanRow(np.asarray(starts), np.asarray(ends), [qcolor(color, alpha)],
                            np.zeros(len(starts), dtype=np.int32), 0.0, 1.0)
         self.setZValue(-10)
@@ -102,25 +108,28 @@ class BandsItem(pg.GraphicsObject):
         self.prepareGeometryChange()
         super().viewRangeChanged()
 
-    def paint(self, p: QtGui.QPainter, *_args) -> None:
+    def paint(self, p: QtGui.QPainter, opt, *_args) -> None:
         vb = self.getViewBox()
         if vb is None:
             return
         (t0, t1), (y0, y1) = vb.viewRange()
-        paint_row(p, self.row, t0, t1, max(1, int(vb.width())), y0, y1)
+        paint_row(p, self.row, t0, t1, max(1, int(vb.width())), y0, y1, opt.exposedRect)
 
 
-def paint_row(p: QtGui.QPainter, row: SpanRow, t0: float, t1: float, px_w: int, y0: float, y1: float) -> None:
-    """Paint the visible part of a row between y0 and y1: rectangles, or a per-pixel raster when dense."""
+def paint_row(p: QtGui.QPainter, row: SpanRow, t0: float, t1: float, px_w: int, y0: float, y1: float,
+              exposed: QtCore.QRectF) -> None:
+    """Paint the *exposed* part of a row between y0 and y1: rectangles, or a per-pixel raster when dense."""
     sl = row.visible(t0, t1)
     n = sl.stop - sl.start
     if n <= 0 or t1 <= t0:
         return
-    if n > px_w // 2:
+    # The raster has no outlines, so an outlined row changes to it only when outlines would merge.
+    if n > px_w // (2 if row.outline is not None else 16):
         _paint_raster(p, row, sl, t0, t1, px_w, y0, y1)
         return
     p.setPen(pg.mkPen(row.outline, width=0) if row.outline is not None else QtCore.Qt.PenStyle.NoPen)
     min_w = (t1 - t0) / px_w  # keep sub-pixel spans visible
+    sl = row.visible(max(t0, exposed.left() - 2 * min_w), min(t1, exposed.right() + 2 * min_w))
     for i in range(sl.start, sl.stop):
         a, b = row.starts[i], row.ends[i]
         if b <= t0:
@@ -148,7 +157,64 @@ def _paint_raster(p, row: SpanRow, sl: slice, t0, t1, px_w, y0, y1) -> None:
     p.drawImage(QtCore.QRectF(t0, y0, t1 - t0, y1 - y0), qimg)
 
 
-class TimeAxis(pg.AxisItem):
+class PlotAxis(pg.AxisItem):
+    """An axis whose grid is cheap to redraw.
+
+    pyqtgraph strokes every grid line across the whole plot and repeats all of it whenever any part is
+    uncovered. Here only the lines in the uncovered part are drawn, and many vertical ones at once: blending
+    single pixels, one line and row at a time, takes most of a frame.
+    ``self.picture``, which pyqtgraph resets whenever the axis changes, holds the lines and labels.
+    """
+
+    def __init__(self, orientation: str, **kwargs):
+        super().__init__(orientation, **kwargs)
+        self.setFlag(_EXPOSED)
+
+    def paint(self, p: QtGui.QPainter, opt, *_args) -> None:
+        p.save()
+        if self.picture is None:
+            if self.style["tickFont"]:
+                p.setFont(self.style["tickFont"])
+            self.picture = self.generateDrawSpecs(p)
+        if self.picture is not None:
+            line, ticks, texts = self.picture
+            area = opt.exposedRect.adjusted(-1, -1, 1, 1)
+            left, right, top, bottom = area.left(), area.right(), area.top(), area.bottom()
+            vertical = {}  # (top, bottom) -> [(x, colour)]
+            for pen, a, b in ticks:
+                x0, x1 = sorted((a.x(), b.x()))
+                y0, y1 = sorted((a.y(), b.y()))
+                if x1 < left or x0 > right or y1 < top or y0 > bottom:
+                    continue
+                if x0 == x1:
+                    vertical.setdefault((y0, y1), []).append((x0, pen.color()))
+                else:
+                    p.fillRect(QtCore.QRectF(x0 - 0.5, y0 - 0.5, x1 - x0 + 1.0, y1 - y0 + 1.0), pen.color())
+            for (y0, y1), lines in vertical.items():
+                _fill_vertical(p, lines, y0 - 0.5, y1 - y0 + 1.0)
+            self.drawPicture(p, line, [], [t for t in texts if area.intersects(t[0])])
+        p.restore()
+
+
+def _fill_vertical(p: QtGui.QPainter, lines: Sequence[Tuple[float, QtGui.QColor]], y: float, height: float) -> None:
+    """One-pixel wide vertical *lines* (x, colour), as one row of pixels repeated down the plot when there are many."""
+    if len(lines) < 8:
+        for x, color in lines:
+            p.fillRect(QtCore.QRectF(x - 0.5, y, 1.0, height), color)
+        return
+    first = math.floor(min(x for x, _ in lines))
+    row = np.zeros(math.floor(max(x for x, _ in lines)) - first + 1, dtype=np.uint32)
+    for x, color in lines:
+        r, g, b, a = color.getRgb()
+        row[math.floor(x) - first] = (
+            (a << 24) | (round(r * a / 255) << 16) | (round(g * a / 255) << 8) | round(b * a / 255))
+    buf = row.tobytes()  # QImage does not copy: keep the buffer alive while drawing
+    brush = QtGui.QBrush(QtGui.QImage(buf, len(row), 1, QtGui.QImage.Format.Format_ARGB32_Premultiplied))
+    p.setBrushOrigin(first, 0)
+    p.fillRect(QtCore.QRectF(first, y, len(row), height), brush)
+
+
+class TimeAxis(PlotAxis):
     """Seconds shown as m:ss(.fff) depending on zoom."""
 
     def tickStrings(self, values, scale, spacing):
@@ -182,6 +248,7 @@ class EnvelopeItem(pg.GraphicsObject):
     def __init__(self, t0: float, dt: float, y: np.ndarray, pen: QtGui.QPen, fill: Optional[QtGui.QColor] = None):
         # Attribute names must not shadow QGraphicsItem methods (x(), y(), ...): Qt calls those.
         super().__init__()
+        self.setFlag(_EXPOSED)
         self.t0, self.dt = float(t0), float(dt)
         self._y = np.ascontiguousarray(y, dtype=np.float32)
         self.pen = QtGui.QPen(pen)
@@ -235,8 +302,16 @@ class EnvelopeItem(pg.GraphicsObject):
             lo, hi = float(np.nanmin(mins)), float(np.nanmax(maxs))
         return (lo, hi) if np.isfinite(lo) and np.isfinite(hi) else self._ylim
 
-    def _paint_dense(self, p, vb, i0, i1, px, sx, ox, sy, oy) -> None:
-        """One column per pixel, filled from the bin's min to its max, rasterised with numpy."""
+    def _paint_dense(self, p, vb, i0, i1, sx, ox, sy, oy, exposed) -> None:
+        """One column per pixel, filled from the bin's min to its max, rasterised with numpy.
+
+        Only the columns between the two *exposed* device positions are drawn."""
+        x_left = round((self.t0 + i0 * self.dt) * sx + ox)
+        px = max(1, round((self.t0 + i1 * self.dt) * sx + ox) - x_left)
+        c0 = int(np.clip(np.floor(exposed[0] - x_left) - 2, 0, px))
+        c1 = int(np.clip(np.ceil(exposed[1] - x_left) + 2, 0, px))
+        if c1 <= c0:
+            return
         edges, mins, maxs = self._minmax(i0, i1, px)
         # Join each column to the previous bin's last sample so steep edges stay continuous.
         prev = self._y[np.clip(edges[:-1] - 1, 0, len(self._y) - 1)]
@@ -244,17 +319,21 @@ class EnvelopeItem(pg.GraphicsObject):
         (_, _), (yv0, yv1) = vb.viewRange()
         top_dev, bot_dev = sorted((yv1 * sy + oy, yv0 * sy + oy))
         h = int(min(4096, max(1, np.ceil(bot_dev - top_dev))))
-        rows = np.arange(h, dtype=np.float64)[:, None]
-        line = np.uint32(self.pen.color().rgba())
+        rows = np.arange(h, dtype=np.int16)[:, None]  # comparing small integers is several times faster than floats
+
+        def row_index(values, missing: int) -> np.ndarray:
+            """Whole row numbers of the exposed columns, just outside the image where they lie beyond it."""
+            values = values[c0:c1]
+            return np.clip(np.where(np.isfinite(values), values, missing), -1, h + 1).astype(np.int16)
+
+        line = self.pen.color().rgba()
         if self.fill is None:
             a = mins * sy + oy - top_dev
             b = maxs * sy + oy - top_dev
-            lo = np.floor(np.minimum(a, b))
-            hi = np.ceil(np.maximum(a, b))
-            lo = np.where(np.isfinite(lo), lo, h + 1)
-            hi = np.where(np.isfinite(hi), hi, -1)
-            mask = (rows >= lo[None, :] - 0.5) & (rows <= hi[None, :] + 0.5)
-            img = np.where(mask, line, np.uint32(0)).astype(np.uint32)
+            lo = row_index(np.floor(np.minimum(a, b)), h + 1)
+            hi = row_index(np.ceil(np.maximum(a, b)), -1)
+            img = ((rows >= lo) & (rows <= hi)).view(np.uint8)
+            colors = [0, line]
         else:
             # Body: from each column's max down to zero. Contour: each column's max, joined to the
             # previous column's so the outline stays one connected line.
@@ -262,19 +341,17 @@ class EnvelopeItem(pg.GraphicsObject):
             prev_top = np.concatenate([top[:1], top[:-1]])
             base = 0.0 * sy + oy - top_dev
             ok = np.isfinite(top)
-            c_lo = np.where(ok, np.floor(np.fmin(top, prev_top)), h + 1)
-            c_hi = np.where(ok, np.ceil(np.fmax(top, prev_top)), -1)
-            body = ok[None, :] & (rows >= np.where(ok, top, h + 1)[None, :]) & (rows <= base)
-            contour = (rows >= c_lo[None, :] - 0.5) & (rows <= c_hi[None, :] + 0.5)
-            img = np.where(contour, line, np.where(body, np.uint32(self.fill.rgba()), np.uint32(0))).astype(np.uint32)
-        buf = np.ascontiguousarray(img).tobytes()  # QImage does not copy: keep alive while drawing
-        qimg = QtGui.QImage(buf, img.shape[1], h, QtGui.QImage.Format.Format_ARGB32)
-        x_left = (self.t0 + edges[0] * self.dt) * sx + ox
-        x_right = (self.t0 + edges[-1] * self.dt) * sx + ox
-        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform, False)
-        p.drawImage(QtCore.QRectF(x_left, top_dev, x_right - x_left, h), qimg)
+            c_lo = row_index(np.where(ok, np.floor(np.fmin(top, prev_top)), np.nan), h + 1)
+            c_hi = row_index(np.where(ok, np.ceil(np.fmax(top, prev_top)), np.nan), -1)
+            body = (rows >= row_index(np.ceil(top), h + 1)) & (rows <= int(np.clip(np.floor(base), -1, h)))
+            img = body.view(np.uint8) | (((rows >= c_lo) & (rows <= c_hi)).view(np.uint8) << 1)
+            colors = [0, self.fill.rgba(), line, line]
+        # QImage does not copy *img*, which stays alive while drawing.
+        qimg = QtGui.QImage(memoryview(img).cast("B"), c1 - c0, h, c1 - c0, QtGui.QImage.Format.Format_Indexed8)
+        qimg.setColorTable(colors)
+        p.drawImage(QtCore.QPointF(x_left + c0, top_dev), qimg)
 
-    def paint(self, p: QtGui.QPainter, *_args) -> None:
+    def paint(self, p: QtGui.QPainter, opt, *_args) -> None:
         vb = self.getViewBox()
         if vb is None or len(self._y) < 2:
             return
@@ -290,7 +367,8 @@ class EnvelopeItem(pg.GraphicsObject):
         p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
         sx, ox, sy, oy = tr.m11(), tr.m31(), tr.m22(), tr.m32()
         if i1 - i0 > 2 * px:
-            self._paint_dense(p, vb, i0, i1, px, sx, ox, sy, oy)
+            exposed = opt.exposedRect.left() * sx + ox, opt.exposedRect.right() * sx + ox
+            self._paint_dense(p, vb, i0, i1, sx, ox, sy, oy, exposed)
         else:
             t = self.t0 + np.arange(i0, i1) * self.dt
             xs, ys = t * sx + ox, self._y[i0:i1] * sy + oy
