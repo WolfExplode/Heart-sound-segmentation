@@ -19,7 +19,7 @@ HELP = """\
 <h3>Workspace keys</h3>
 <table>
 <tr><td><b>Space</b></td><td>play / pause</td></tr>
-<tr><td><b>T</b></td><td>toggle original / filtered audio</td></tr>
+<tr><td><b>T</b></td><td>switch between original and filtered audio, and stems once made</td></tr>
 <tr><td><b>Click</b></td><td>move playhead (on the Annotation row: select span)</td></tr>
 <tr><td><b>Left-drag on a plot</b></td><td>scrub the playhead</td></tr>
 <tr><td><b>Hold right mouse on BPM plot</b></td><td>show the cursor's BPM value beside the mouse</td></tr>

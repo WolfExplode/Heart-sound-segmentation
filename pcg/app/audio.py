@@ -1,4 +1,4 @@
-"""Playback: original and bandpass-filtered audio, playhead, loop region.
+"""Playback: original, bandpass-filtered and stem-mixed audio, playhead, loop region.
 
 Playback audio is mono at no more than PLAYBACK_RATE_MAX, decoded block by block,
 so an hour-long recording costs ~230 MB rather than gigabytes of full-rate stereo.
@@ -15,11 +15,14 @@ from scipy.ndimage import uniform_filter1d
 from scipy.signal import hilbert, resample_poly
 
 from pcg import audio as pcg_audio
+from pcg.stems import REST, S1, S2, STEMS
 from .gain import GainEdit, gain_envelope
 
 PLAYBACK_RATE_MAX = 16000
 SOURCE_ORIGINAL = "original"
 SOURCE_FILTERED = "filtered"
+SOURCE_STEMS = "stems"
+SOURCES = (SOURCE_ORIGINAL, SOURCE_FILTERED, SOURCE_STEMS)
 
 
 def original_audio_envelope(signal: np.ndarray, sample_rate: int, smooth_ms: float = 50.0,
@@ -103,6 +106,9 @@ class Player:
         self._gain_edits: tuple[GainEdit, ...] = ()
         self._gain_enabled = True
         self._rendered_gain = None
+        self._sounds: Dict[str, np.ndarray] = {}  # the S1 and S2 stems; the rest is what they leave of the original
+        self._stem_gains = dict.fromkeys(STEMS, 1.0)
+        self._rendered_stem_gains = self._stem_gains
 
     # sources ------------------------------------------------------------------
     def set_audio(self, original: np.ndarray, sample_rate: int) -> None:
@@ -110,6 +116,7 @@ class Player:
         peak = float(np.max(np.abs(original))) if original.size else 0.0
         with self._lock:
             self._sources = {SOURCE_ORIGINAL: original / peak if peak > 0 else original}
+            self._sounds = {}
             self.sample_rate = int(sample_rate)
             self._pos = 0
             self.source = SOURCE_ORIGINAL
@@ -120,13 +127,37 @@ class Player:
         with self._lock:
             self._sources[SOURCE_FILTERED] = filtered
 
+    def set_stems(self, sounds: Dict[str, np.ndarray]) -> None:
+        """The S1 and S2 stems of ``samples()``, each as long as it."""
+        length = len(self._sources[SOURCE_ORIGINAL])
+        if any(len(sounds[k]) != length for k in (S1, S2)):
+            raise ValueError("Stems must be as long as the recording")
+        with self._lock:
+            self._sounds = {k: sounds[k] for k in (S1, S2)}
+
+    def set_stem_gains(self, gains: Dict[str, float]) -> None:
+        with self._lock:
+            self._stem_gains = {k: float(gains[k]) for k in STEMS}
+
+    def _mix(self, start: int, n: int, before: Dict[str, float], written: int) -> np.ndarray:
+        """Stems of *n* samples at their volumes; a volume changed since the last block fades in over 5 ms."""
+        ramp = np.clip((written + np.arange(n)) / max(1, self.sample_rate * 0.005), 0, 1)
+        gain = {k: before[k] + (g - before[k]) * ramp for k, g in self._stem_gains.items()}
+        part = slice(start, start + n)
+        out = self._sources[SOURCE_ORIGINAL][part] * gain[REST]
+        for k, sound in self._sounds.items():
+            out = out + sound[part] * (gain[k] - gain[REST])
+        return np.clip(out, -1, 1)
+
     def has(self, source: str) -> bool:
-        return source in self._sources
+        return bool(self._sounds) if source == SOURCE_STEMS else source in self._sources
 
     def clear(self) -> None:
         self.stop()
         with self._lock:
             self._sources = {}
+            self._sounds = {}
+            self.source = SOURCE_ORIGINAL
             self.sample_rate = 0
             self._loop = None
             self._gain_edits = ()
@@ -180,9 +211,9 @@ class Player:
                     self._pos = self._loop[0]
 
     def toggle_source(self) -> str:
-        nxt = SOURCE_FILTERED if self.source == SOURCE_ORIGINAL else SOURCE_ORIGINAL
-        if nxt in self._sources:
-            self.source = nxt
+        """The next source that is ready, in the order of ``SOURCES``."""
+        i = SOURCES.index(self.source)
+        self.source = next((s for s in SOURCES[i + 1 :] + SOURCES[:i] if self.has(s)), self.source)
         return self.source
 
     def play(self) -> None:
@@ -215,6 +246,8 @@ class Player:
             current_gain = (self._gain_edits, self._gain_enabled)
             previous_gain = self._rendered_gain or current_gain
             self._rendered_gain = current_gain
+            stem_gains, self._rendered_stem_gains = self._rendered_stem_gains, self._stem_gains
+            mixing = self.source == SOURCE_STEMS and self.has(SOURCE_STEMS)
             src = self._sources.get(self.source)
             if src is None:
                 src = self._sources[SOURCE_ORIGINAL]
@@ -228,7 +261,8 @@ class Player:
                         outdata[written:, 0] = 0
                         raise sd.CallbackStop
                 n = min(frames - written, hi - self._pos)
-                chunk = src[self._pos:self._pos + n] * self.gain
+                chunk = self._mix(self._pos, n, stem_gains, written) if mixing else src[self._pos:self._pos + n]
+                chunk = chunk * self.gain
                 if (self._gain_enabled and self._gain_edits) or previous_gain != current_gain:
                     times = (self._pos + np.arange(n)) / self.sample_rate
                     effect = gain_envelope(times, self._gain_edits) if self._gain_enabled else np.ones(n)

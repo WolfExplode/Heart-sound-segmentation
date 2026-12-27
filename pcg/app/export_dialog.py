@@ -10,6 +10,8 @@ from typing import Dict, Optional, Tuple
 
 from PySide6 import QtCore, QtWidgets
 
+from pcg import stems
+
 from . import theme
 from .chart import DEFAULT_BPM_RANGE
 from .state import Settings, downloads_dir
@@ -20,16 +22,22 @@ FORMATS: Dict[str, Tuple[str, str, str, str]] = {
     "csv": ("BPM CSV", "Time and BPM rows", ".csv", "_bpm"),
     "rr": ("Beat intervals", "S1-S1 intervals for HRV tools", ".csv", "_rr"),
     "chart": ("BPM/time graph", "BPM over the waveform", ".png", "_chart"),
+    "stems": ("Split audio", "S1, S2 or everything else", ".wav", ""),
     "context": ("Window text", "The visible window, for an LLM", ".txt", "_window"),
 }
 RANGES = (("whole", "Whole recording"), ("visible", "Visible window"), ("region", "Loop region"))
 TIME_FORMATS = (("seconds", "Seconds"), ("clock", "hh:mm:ss.xxx"), ("both", "Both"))
 SOURCES = (("analysis", "Analysis"), ("annotation", "Annotation"))
+STEM_NAMES = {stems.S1: "S1", stems.S2: "S2", stems.REST: "Everything else"}
+STEM_FILES = (("mix", "One file, mixed"), ("separate", "One file each"))
 RECENT_FOLDERS = 8
 
 
 class ExportDialog(QtWidgets.QDialog):
-    """After exec() == Accepted: .fmt, .path, .opts and .open_after describe the export to run."""
+    """After exec() == Accepted: .fmt, .path, .opts and .open_after describe the export to run.
+
+    For "stems", .stem_files gives each file to write and the stems in it; .path is the first of them.
+    """
 
     def __init__(self, parent, settings: Settings, stem: str, *, has_annotation: bool, has_region: bool):
         super().__init__(parent)
@@ -37,6 +45,7 @@ class ExportDialog(QtWidgets.QDialog):
         self.settings, self.stem = settings, stem
         self.has_annotation, self.has_region = has_annotation, has_region
         self.fmt, self.path, self.opts, self.open_after = "csv", "", {}, False
+        self.stem_files: Dict[Path, Tuple[str, ...]] = {}
         self._saved = settings.get_json("export", {})
 
         self.cards: Dict[str, FormatCard] = {}
@@ -63,11 +72,24 @@ class ExportDialog(QtWidgets.QDialog):
             axis_layout.addWidget(QtWidgets.QLabel(label, buddy=field))
             axis_layout.addWidget(field)
         axis_layout.addStretch()
+        self.stem_boxes = {name: QtWidgets.QCheckBox(label) for name, label in STEM_NAMES.items()}
+        sounds = QtWidgets.QWidget()
+        sounds_layout = QtWidgets.QHBoxLayout(sounds)
+        sounds_layout.setContentsMargins(0, 0, 0, 0)
+        sounds_layout.setSpacing(16)
+        for box in self.stem_boxes.values():
+            box.toggled.connect(self._stems_changed)
+            sounds_layout.addWidget(box)
+        sounds_layout.addStretch()
+        self.stem_layout = Segmented(STEM_FILES)
+        self.stem_layout.changed.connect(self._stems_changed)
         self.options = QtWidgets.QFormLayout()
         self.options.setHorizontalSpacing(14)
         self.options.setVerticalSpacing(8)
         self.options.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter)
         self.rows = {
+            "stems": self._row("Sounds", sounds),
+            "stem_files": self._row("Files", self.stem_layout),
             "source": self._row("Source", self.source),
             "range": self._row("Range", self.range),
             "time": self._row("Time column", self.time),
@@ -173,6 +195,9 @@ class ExportDialog(QtWidgets.QDialog):
         bpm_min, bpm_max = o.get("bpm_range", DEFAULT_BPM_RANGE)
         self.bpm_min.setValue(bpm_min)
         self.bpm_max.setValue(bpm_max)
+        for name, box in self.stem_boxes.items():
+            box.setChecked(name in o.get("stems", stems.STEMS))
+        self.stem_layout.set_value(o.get("stem_files", "separate"))
         self.open_after_box.setChecked(bool(saved.get("open_after", False)))
         recent = [f for f in saved.get("recent", []) if Path(f).is_dir()]
         folder = saved.get("folder")
@@ -184,10 +209,11 @@ class ExportDialog(QtWidgets.QDialog):
 
     def _format_changed(self, fmt: str) -> None:
         self.fmt = fmt
-        self._set_row("source", fmt in ("csv", "rr", "chart"))
-        self._set_row("range", fmt in ("csv", "rr", "chart", "context"))
+        self._set_row("source", fmt in ("csv", "rr", "chart", "stems"))
         self._set_row("time", fmt in ("csv", "rr"))
         self._set_row("bpm_axis", fmt == "chart")
+        self._set_row("stems", fmt == "stems")
+        self._set_row("stem_files", fmt == "stems")
         # Offer only what exists: a loop region, an open Annotation; "whole" is for the BPM exports only.
         self.range.set_enabled("region", self.has_region, "Shift+drag a loop region first")
         self.range.set_enabled("whole", fmt != "context", "The window text cannot cover the whole recording")
@@ -199,6 +225,25 @@ class ExportDialog(QtWidgets.QDialog):
         _label, _desc, ext, suffix = FORMATS[fmt]
         self.ext.setText(ext)
         self.name.setText(f"{self.stem}{suffix}")
+        self._stems_changed()
+
+    def _chosen_stems(self) -> Tuple[str, ...]:
+        return tuple(name for name, box in self.stem_boxes.items() if box.isChecked())
+
+    def _separately(self) -> bool:
+        return self.stem_layout.value() == "separate"
+
+    def _stems_changed(self, *_args) -> None:
+        """Show what the files will be called."""
+        if self.fmt != "stems":
+            return
+        chosen = self._chosen_stems()
+        if self._separately():
+            self.name.setText(self.stem)
+            self.ext.setText(", ".join(f"_{n}" for n in chosen) + ".wav" if chosen else ".wav")
+        else:
+            self.name.setText(f"{self.stem}_{'+'.join(chosen)}" if chosen else self.stem)
+            self.ext.setText(".wav")
 
     def _browse(self) -> None:
         start = self.folder.currentText().strip() or str(downloads_dir())
@@ -232,11 +277,26 @@ class ExportDialog(QtWidgets.QDialog):
                 self.bpm_max.setFocus()
                 self.bpm_max.selectAll()
                 return
+        chosen = self._chosen_stems()
+        if self.fmt == "stems" and not chosen:
+            QtWidgets.QMessageBox.warning(self, "Nothing to export", "Tick at least one sound.")
+            return
         path = self._target()
         if path is None:
             return
-        if path.exists():
-            ask = QtWidgets.QMessageBox.question(self, "Replace file", f"{path.name} already exists. Replace it?")
+        targets = [path]
+        if self.fmt == "stems":
+            if self._separately():
+                self.stem_files = {path.with_name(f"{path.name[:-len('.wav')]}_{n}.wav"): (n,) for n in chosen}
+            else:
+                self.stem_files = {path: chosen}
+            targets = list(self.stem_files)
+            path = targets[0]
+        existing = [p.name for p in targets if p.exists()]
+        if existing:
+            verb, them = ("exists", "it") if len(existing) == 1 else ("exist", "them")
+            ask = QtWidgets.QMessageBox.question(
+                self, "Replace file", f"{', '.join(existing)} already {verb}. Replace {them}?")
             if ask != QtWidgets.QMessageBox.StandardButton.Yes:
                 return
         self.path = str(path)
@@ -246,6 +306,8 @@ class ExportDialog(QtWidgets.QDialog):
             "time_format": self.time.value(),
             "source": self.source.value(),
             "bpm_range": bpm_range,
+            "stems": list(chosen) or list(stems.STEMS),
+            "stem_files": self.stem_layout.value(),
         }
         folder = str(path.parent)
         recent = [folder] + [f for f in self._saved.get("recent", []) if f != folder]

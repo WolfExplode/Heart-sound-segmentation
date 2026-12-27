@@ -39,7 +39,7 @@ rate, HRV and optional debug traces. Hover a peak or state to see why it was lab
 
 | Key | Action |
 |---|---|
-| Space / T | play or pause / switch between original and filtered audio |
+| Space / T | play or pause / switch between original and filtered audio, and stems once made |
 | Click, left-drag / middle-drag, wheel | move or scrub the playhead / pan, zoom |
 | Shift+drag / Shift+click | select a loop region / clear it |
 | 1 / 2 | place S1 / S2 at the playhead |
@@ -58,6 +58,10 @@ Help → Keys lists the rest.
 
 - **Re-label selection** analyzes the selection with 15 seconds of context on each side and replaces
   only the labels inside it. It is one undo step and is saved only with Ctrl+S.
+- **Stems** splits the audio into S1, S2 and everything else, each with mute, solo and volume. It goes by the labels on
+  screen and splits again when you correct them. Noise at the same time and pitch as a heart sound cannot be fully
+  separated, and a murmur or extra sound counts as everything else. To save them, choose Split audio in Export
+  (Ctrl+Shift+E) and tick the sounds you want, mixed into one WAV or one file each. The volumes set here are not applied.
 - **Recovery starts** (the descending-curve button) measure heart-rate recovery from a marker to
   30 seconds and 1, 2, 3, 5, 10, 15, 20 and 30 minutes. Lines stop at missing data, at the next marker, or when BPM
   rises at least 5 above its low for 10 seconds.
@@ -84,6 +88,7 @@ python -m pcg export rec.wav --trend-csv trend.csv # where the heart rate rises,
 python -m pcg compare-hrv inputs/ --match workout  # HRV of rises, falls and plateaus at the same BPM
 python -m pcg inspect rec.wav --from 120 --to 126 # text dump of a window
 python -m pcg reanalyze-range rec.wav --from 120 --to 126
+python -m pcg separate rec.wav                    # split into S1.wav, S2.wav and rest.wav (everything else)
 python -m pcg rename inputs/                      # tag filenames from existing Analyses
 ```
 

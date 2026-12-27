@@ -6,6 +6,7 @@
     compare-hrv PATHS...                       HRV of rises, falls and plateaus at the same BPM, for agents
     inspect  RECORDING --from S --to S         text dump of a window
     export   RECORDING ...                     BPM CSV / beat-interval CSV / chart / summary
+    separate RECORDING                         split into S1, S2 and everything else, as WAV files
     rename   PATHS...                          write each recording's BPM into its filename
     app      [PATHS...] [--analyze]            open the desktop workspace (default)
 """
@@ -260,6 +261,37 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_separate(args) -> int:
+    """Write one WAV per stem. All three share the recording's scale, so played together they are the recording."""
+    from pcg import stems
+
+    path = Path(args.recording)
+    lib = _library(args)
+    found = None
+    if args.source != "analysis":
+        found = annotation.find_for_recording(args.recording, lib.fingerprints.get(args.recording))
+    if args.source == "annotation" and not found:
+        raise SystemExit("no Annotation found next to the recording")
+    if found:  # needs no Analysis
+        ann = annotation.load(found)
+        spans, cuts, channel = ann.spans, ann.cuts, args.channel or audio.CHANNEL_MIXED
+    else:
+        a = open_latest(args.recording, lib, args.channel)
+        spans = annotation.from_states(a.states.start, a.states.end, a.states.state, sources=a.states.source)
+        cuts, channel = a.cuts, a.channel
+    folder = Path(args.output) if args.output else Path("outputs") / "stems" / path.stem
+    folder.mkdir(parents=True, exist_ok=True)
+    print(f"using the {'Annotation' if found else 'Analysis'}")
+    files = {folder / f"{name}.wav": (name,) for name in stems.STEMS}
+    try:
+        stems.write_wavs(args.recording, channel, spans, cuts, files)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    for target in files:
+        print(f"wrote {target}")
+    return 0
+
+
 def cmd_rename(args) -> int:
     lib = _library(args)
     for p in batch.collect(args.paths):
@@ -279,7 +311,7 @@ def cmd_app(args) -> int:
     return app_main(list(args.paths), library=args.library, analyze=args.analyze)
 
 
-COMMANDS = ("analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "rename", "app")
+COMMANDS = ("analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "separate", "rename", "app")
 
 
 def _cut_times(text: str) -> Tuple[float, ...]:
@@ -371,6 +403,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--chart")
     p.add_argument("--channel", default=None)
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("separate", help="split a recording into S1, S2 and everything else, as WAV files")
+    p.add_argument("recording")
+    p.add_argument("-o", "--output", metavar="FOLDER", help="default: outputs/stems/<recording>")
+    p.add_argument("--source", choices=query.SOURCES, default="auto",
+                   help="labels to separate by; auto uses the Annotation if there is one")
+    p.add_argument("--channel", choices=("mixed", "left", "right"), default=None)
+    p.set_defaults(func=cmd_separate)
 
     p = sub.add_parser("rename", help="write BPM tags into filenames from existing Analyses")
     p.add_argument("paths", nargs="+")

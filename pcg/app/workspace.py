@@ -20,7 +20,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from pcg import analysis as A
 from pcg import annotation as an
-from pcg import audio as pcg_audio, batch, context, export, hrv_compare
+from pcg import audio as pcg_audio, batch, context, export, hrv_compare, stems
 from pcg.clock import clock_text
 from pcg.engine import EngineConfig
 from pcg.engine.beat_timing import refine_beat_times
@@ -28,7 +28,7 @@ from pcg.present import Trace
 from pcg.trend import PLATEAU
 
 from . import theme
-from .audio import SOURCE_FILTERED, Player
+from .audio import SOURCE_FILTERED, SOURCE_STEMS, Player
 from .chart import DEFAULT_BPM_RANGE, render_bpm_chart
 from .export_dialog import ExportDialog
 from .gain_editor import GainEditor
@@ -73,6 +73,7 @@ from .recording_panel import RecordingPanel
 from .recovery_editor import RecoveryEditor
 from .trend_editor import KEYS as TREND_KEYS, TrendEditor
 from .state import AnalyzeWorker, AnnotationDoc, Settings, downloads_dir, reveal_in_folder
+from .stem_mixer import StemMixer
 from .summary import summary_html
 from .theme import qcolor
 from .video_window import VideoWindow
@@ -170,6 +171,7 @@ class Workspace(QtWidgets.QWidget):
     title_changed = QtCore.Signal(str)
     analyses_changed = QtCore.Signal()
     _fingerprint_ready = QtCore.Signal(int, str, str)  # open token, fingerprint, error
+    _stems_exported = QtCore.Signal(object, bool, str)  # paths, whether to show them, error
     _label_hrv_ready = QtCore.Signal(object, object, object)  # job, AudioSignal, result of _calculate_hrv
 
     def __init__(self, settings: Settings, library: A.Library, parent=None):
@@ -219,6 +221,7 @@ class Workspace(QtWidgets.QWidget):
         self._hrv_job = None  # the calculation whose result is wanted
         self._hrv_running = False
         self._label_hrv_ready.connect(self._on_label_hrv)
+        self._stems_exported.connect(self._on_stems_exported)
         self._issues_timer = QtCore.QTimer(self, singleShot=True, interval=150, timeout=self._refresh_issues)
         self._bpm_held = False
         self._bpm_readout = CursorReadout(self.lanes["bpm"].widget.viewport())
@@ -285,7 +288,7 @@ class Workspace(QtWidgets.QWidget):
         self.flip_btn = KeyButton("Flip S1/S2 after playhead", clicked=self.flip_at_playhead)
         self.flip_btn.setToolTip("Ctrl+click to flip S1/S2 before the playhead.")
         self.source_btn = KeyButton("", "T", clicked=self.toggle_source)
-        self.source_btn.setToolTip("Switch between the original and the band-passed audio")
+        self.source_btn.setToolTip("Switch between the original audio, the band-passed audio and, once made, the stems")
         self._show_source("Audio loading…", enabled=False)
         for w in (self.name_label, self.algo_badge, self.info_label, self.gate_badge, self.stale_badge):
             top.addWidget(w)
@@ -337,7 +340,8 @@ class Workspace(QtWidgets.QWidget):
         self.issues_btn.clicked.connect(lambda on: self._show_side("issues" if on else ""))
         self.summary_btn.clicked.connect(lambda on: self._show_side("summary" if on else ""))
         self.recording_btn.clicked.connect(lambda on: self._show_side("recording" if on else ""))
-        for w in (self.video_btn, self.issues_btn, self.summary_btn, self.recording_btn):
+        self.stem_mixer = StemMixer(self)
+        for w in (self.stem_mixer.button, self.video_btn, self.issues_btn, self.summary_btn, self.recording_btn):
             chips.addWidget(w)
 
         # Overview strip
@@ -442,6 +446,7 @@ class Workspace(QtWidgets.QWidget):
         lay.setSpacing(0)
         lay.addWidget(header)
         lay.addWidget(sub)
+        lay.addWidget(self.stem_mixer)
         lay.addWidget(split, 1)
         lay.addWidget(self.status)
         self._show_side(self.settings.get_json("side_panel", ""))
@@ -606,6 +611,7 @@ class Workspace(QtWidgets.QWidget):
         self.algo_spans = ()
         self.disagreements = []
         self.gain_editor.clear_recording()
+        self.stem_mixer.clear_recording()
         self.worker.cancel()
         self._range_target = None
         self.range_worker.cancel()
@@ -748,6 +754,7 @@ class Workspace(QtWidgets.QWidget):
         if self.lane_stack.is_visible("spectrogram"):
             self._request_spectrogram()
         self._show_source("Original audio  (filtered loading…)")
+        self.stem_mixer.refresh()
 
     def _on_filtered_ready(self, filt) -> None:
         self.player.set_filtered(filt)
@@ -1003,9 +1010,13 @@ class Workspace(QtWidgets.QWidget):
         self.player.toggle_source()
         self._show_source(self._source_text())
 
+    def use_source(self, source: str) -> None:
+        self.player.source = source
+        self._show_source(self._source_text())
+
     def _source_text(self) -> str:
         loading = "" if self.player.has(SOURCE_FILTERED) else "  (filtered loading…)"
-        return f"{self.player.source.capitalize()} audio{loading}"
+        return "Stems" + loading if self.player.source == SOURCE_STEMS else f"{self.player.source.capitalize()} audio{loading}"
 
     def _show_source(self, text: str, enabled: bool = True) -> None:
         self.source_btn.setText(text)
@@ -1332,6 +1343,7 @@ class Workspace(QtWidgets.QWidget):
         self._update_bpm_extremes()
         self._update_trend()
         self._issues_timer.start()
+        self.stem_mixer.labels_changed()
         self._emit_title()
 
     def _emit_title(self) -> None:
@@ -1626,6 +1638,9 @@ class Workspace(QtWidgets.QWidget):
         )
         if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return
+        if dlg.fmt == "stems":
+            self._export_stems(dlg.stem_files, dlg.opts, dlg.open_after)
+            return
         try:
             self._export(dlg.fmt, Path(dlg.path), dlg.opts)
         except OSError as e:
@@ -1634,6 +1649,35 @@ class Workspace(QtWidgets.QWidget):
         self.status.setText(f"Exported {dlg.path}")
         if dlg.open_after:
             reveal_in_folder(dlg.path)
+
+    def _export_stems(self, files: Dict[Path, Tuple[str, ...]], opts: dict, open_after: bool) -> None:
+        """Split the full-quality recording and write *files* without holding up the app."""
+        use_ann = opts["source"] == "annotation" and self.doc is not None
+        spans, cuts = (self.doc.spans, self.doc.cuts) if use_ann else (self.algo_spans, self.analysis.cuts)
+        job = (self.path, self.analysis.channel, spans, cuts, files, *self._export_range(opts["range"]))
+        self.status.setText("Exporting split audio…")
+
+        def work() -> None:
+            error = ""
+            try:
+                stems.write_wavs(*job)
+            except Exception as exc:  # noqa: BLE001
+                error = str(exc) or type(exc).__name__
+            try:
+                self._stems_exported.emit([str(p) for p in files], open_after, error)
+            except RuntimeError:
+                pass  # the window was closed meanwhile
+
+        threading.Thread(target=work).start()  # not a daemon: closing the app lets it finish
+
+    def _on_stems_exported(self, paths: List[str], open_after: bool, error: str) -> None:
+        if error:
+            self.status.setText("Split audio was not exported")
+            QtWidgets.QMessageBox.critical(self, "Export failed", error)
+            return
+        self.status.setText(f"Exported {', '.join(paths)}")
+        if open_after:
+            reveal_in_folder(paths[0])
 
     def _export_range(self, which: str) -> Tuple[float, float]:
         if which == "region" and self.region is not None:
