@@ -11,6 +11,7 @@ from PySide6 import QtCore
 
 from pcg import annotation as an, batch
 from pcg.analysis import source_root
+from pcg.standby import code_state
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -232,6 +233,39 @@ def _cuts_arg(cuts: an.Cuts) -> str:
     return "--cuts=" + ",".join(str(t) for t in cuts)
 
 
+def _child_environment(proc: QtCore.QProcess) -> None:
+    if root := source_root():
+        proc.setWorkingDirectory(str(root))
+    env = QtCore.QProcessEnvironment.systemEnvironment()
+    env.insert("PYTHONIOENCODING", "utf-8")
+    env.insert("PYTHONUNBUFFERED", "1")
+    proc.setProcessEnvironment(env)
+
+
+_spare: Optional[tuple] = None  # a process with the engine loaded, and the code it has
+
+
+def prepare_spare() -> None:
+    """Load the engine in a child process now, for the first analysis."""
+    global _spare
+    proc = QtCore.QProcess(QtCore.QCoreApplication.instance())
+    _child_environment(proc)
+    _spare = proc, code_state()
+    proc.start(_python_executable(), ["-m", "pcg", "spare"])
+
+
+def _take_spare() -> Optional[QtCore.QProcess]:
+    """The prepared process, unless it has ended or has old code: a run must pick up code edits."""
+    global _spare
+    if _spare is None:
+        return None
+    (proc, code), _spare = _spare, None
+    if proc.state() != QtCore.QProcess.ProcessState.NotRunning and code == code_state():
+        return proc
+    proc.kill()
+    return None
+
+
 class AnalyzeWorker(QtCore.QObject):
     """Runs `python -m pcg analyze --progress-json` for one recording in a fresh process."""
 
@@ -281,19 +315,21 @@ class AnalyzeWorker(QtCore.QObject):
         self._range_result = None
         if self.proc is not None:
             self.proc.deleteLater()
-        self.proc = QtCore.QProcess(self)
-        if root := source_root():
-            self.proc.setWorkingDirectory(str(root))
-        env = QtCore.QProcessEnvironment.systemEnvironment()
-        env.insert("PYTHONIOENCODING", "utf-8")
-        env.insert("PYTHONUNBUFFERED", "1")
-        self.proc.setProcessEnvironment(env)
+        prepared = _take_spare()
+        self.proc = prepared or QtCore.QProcess()
+        self.proc.setParent(self)
+        if prepared is None:
+            _child_environment(self.proc)
         self._stderr = b""
         self.proc.readyReadStandardOutput.connect(self._read)
         self.proc.readyReadStandardError.connect(self._read_stderr)
         self.proc.finished.connect(self._done)
         self.proc.errorOccurred.connect(self._process_error)
-        self.proc.start(_python_executable(), args)
+        if prepared is None:
+            self.proc.start(_python_executable(), args)
+        else:
+            self.proc.write(json.dumps(args[2:]).encode() + b"\n")  # without "-m pcg"
+            self.proc.closeWriteChannel()
 
     def _process_error(self, error) -> None:
         if error == QtCore.QProcess.ProcessError.FailedToStart:

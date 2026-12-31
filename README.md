@@ -100,6 +100,10 @@ python -m pcg embed inputs/                       # put the BPM curve into the f
 `label` does the same as Run followed by "Write BPM to files", without opening the app, so it suits a button in a file
 manager. It uses the saved Analysis if that is not stale.
 
+`standby --pipe NAME` stays loaded, so that a file manager gets there sooner (Windows only). It takes messages such as
+`{"do": "label", "id": "1", "paths": [...]}` on that named pipe and answers in lines of JSON. With `--window` it waits for
+`{"do": "open", "paths": [...], "analyze": true}` and becomes the app's window. Both step aside when the code has changed.
+
 Add `--source annotation` to `export` for the BPM curve of your corrected labels. The CSV also works
 with the [Blender graphing project](https://github.com/WolfExplode/bpm_analysis/tree/7ee71df6c113560c272258663925d8e1670ad679/Blender%20BPM%20tool).
 [tools/DOpus_bpm_analysis.js](tools/DOpus_bpm_analysis.js) is a Directory Opus button that opens the
@@ -304,6 +308,8 @@ pcg/
   embed.py                  The BPM curve in a recording's own metadata
   export.py                 Non-GUI BPM CSV & text summary export
   label.py                  Analyze, embed and rename in one step, for file managers
+  standby.py                Processes that stay loaded for a file manager
+  pipe.py                   The named pipe they listen to
   deferred_scipy.py         Loads SciPy after the window appears
   hrv_compare.py            HRV of one part of a Recording against another at the same BPM
   query.py                  Heart rate per Recording as JSON or CSV, for agents and scripts

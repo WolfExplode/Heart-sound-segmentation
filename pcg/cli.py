@@ -345,6 +345,20 @@ def cmd_embed(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_standby(args) -> int:
+    from pcg import standby
+
+    if args.window:
+        return standby.window(args.pipe, args.library, args.tell)
+    return standby.worker(args.pipe, args.library)
+
+
+def cmd_spare(args) -> int:
+    from pcg import standby
+
+    return standby.spare()
+
+
 def cmd_app(args) -> int:
     with deferred_scipy.deferred():
         from pcg.app.main import main as app_main
@@ -354,6 +368,7 @@ def cmd_app(args) -> int:
 
 COMMANDS = (
     "label", "analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "separate", "rename", "embed", "app",
+    "standby", "spare",
 )
 
 
@@ -378,6 +393,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("paths", nargs="+")
     p.add_argument("-j", "--jobs", type=int, default=label.MAX_JOBS)
     p.set_defaults(func=cmd_label)
+
+    p = sub.add_parser("standby", help="stay loaded, and label or open the recordings that come in on a named pipe")
+    p.add_argument("--pipe", required=True)
+    p.add_argument("--window", action="store_true", help="wait to be the app's window instead of labelling")
+    p.add_argument("--tell", default=None, help="with --window: the pipe of the labelling one, which says when this is ready")
+    p.set_defaults(func=cmd_standby)
+
+    p = sub.add_parser("spare")  # what the app keeps ready for its first analysis
+    p.set_defaults(func=cmd_spare)
 
     p = sub.add_parser("analyze", help="run the engine on recordings")
     p.add_argument("paths", nargs="+")

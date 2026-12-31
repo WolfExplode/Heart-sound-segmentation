@@ -140,9 +140,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ev.accept()
 
 
-def main(paths: Optional[List[str]] = None, library: Optional[str] = None, analyze: bool = False) -> int:
-    """Add inputs to Run; one file also opens in Workspace. With
-    *analyze* the engine starts right away (the workspace re-runs even an existing Analysis)."""
+def application() -> QtWidgets.QApplication:
     icon.set_taskbar_identity()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
     app.setApplicationName("PCG Workspace")
@@ -151,6 +149,20 @@ def main(paths: Optional[List[str]] = None, library: Optional[str] = None, analy
     # Windows rolls tooltips open; the peak-reasoning tooltips are long, so show them at once.
     for effect in (QtCore.Qt.UIEffect.UI_AnimateTooltip, QtCore.Qt.UIEffect.UI_FadeTooltip):
         app.setEffectEnabled(effect, False)
+    return app
+
+
+def main(paths: Optional[List[str]] = None, library: Optional[str] = None, analyze: bool = False) -> int:
+    app = application()
+    win = open_window(app, paths, library, analyze)  # noqa: F841 - it closes when nothing refers to it
+    return app.exec()
+
+
+def open_window(
+    app: QtWidgets.QApplication, paths: Optional[List[str]] = None, library: Optional[str] = None, analyze: bool = False,
+) -> MainWindow:
+    """Add inputs to Run; one file also opens in Workspace. With
+    *analyze* the engine starts right away (the workspace re-runs even an existing Analysis)."""
     win = MainWindow(A.Library(library))
     win.show()
     # Windows maximizes the frame at once, but Qt lays the content out to match only when it handles
@@ -170,4 +182,4 @@ def main(paths: Optional[List[str]] = None, library: Optional[str] = None, analy
             win.run_screen.run()
     win.raise_()
     win.activateWindow()
-    return app.exec()
+    return win
