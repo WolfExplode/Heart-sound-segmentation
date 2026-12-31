@@ -35,6 +35,11 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _ENGINE_DIR = _REPO_ROOT / "pcg" / "engine"
 _CONFIG_FILE = _ENGINE_DIR / "config.py"
 
+# Engine code: earlier code that gives the same results, so that Analyses made with it are not stale.
+# Add an entry only after comparing both on many recordings. An engine that is not listed has no equals.
+_SAME_RESULTS: Dict[str, Tuple[str, ...]] = {
+    "a40f86a4b35d504612f97978": ("1c164d41eb458f982c25b932",),  # speed only: HRV differs by less than 1 part in 10^11
+}
 CUTS_CHANGED = "cuts were added, moved or removed"
 RUN_SETTING_KEYS = ("signal.analysis_start_sec", "analysis_start_sec")
 ProgressFn = Callable[[str], None]
@@ -187,7 +192,8 @@ def stale_reasons(
     if changed:
         shown = ", ".join(changed[:6]) + (f" (+{len(changed) - 6} more)" if len(changed) > 6 else "")
         reasons.append(f"parameters changed: {shown}")
-    if (code_fp or code_fingerprint()) != analysis.code_fingerprint:
+    code = code_fp or code_fingerprint()
+    if analysis.code_fingerprint not in (code, *_SAME_RESULTS.get(code, ())):
         reasons.append("engine code or model weights changed")
     return reasons
 

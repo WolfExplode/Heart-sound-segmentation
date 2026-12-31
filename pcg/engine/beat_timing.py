@@ -9,10 +9,13 @@ median is taken away, because a few badly shifted beats are enough to multiply R
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Sequence, Tuple
 
 import numpy as np
-from scipy.signal import butter, fftconvolve, resample_poly, sosfiltfilt
+from numpy.lib.stride_tricks import sliding_window_view
+from scipy.fft import irfft, next_fast_len, rfft
+from scipy.signal import butter, resample_poly, sosfiltfilt
 
 from .math_utils import piece_slices
 
@@ -23,16 +26,68 @@ _SEARCH_SEC = 0.02  # the furthest a beat moves
 _TEMPLATE_BEATS = 31
 _MIN_MATCH = 0.7  # normalised correlation; a sound less like its neighbours stays where it was
 _PASSES = 2  # the second one builds its template from the aligned beats
+_THREADS = 4
+_BEAT_BLOCK = 128  # beats matched at a time
+_DECIMATE_BLOCK = 1 << 17  # output samples
+_DECIMATE_MARGIN = 16
 
 
-def _timing_error(sound: np.ndarray, template: np.ndarray) -> float:
-    """Expected error, in samples, of matching *sound* to *template*: its noise, as the match responds to it."""
-    slope = np.gradient(template)
-    gain = np.dot(sound, template) / max(np.dot(template, template), 1e-20)
-    noise = sound - gain * template
+def _decimate(samples: np.ndarray, step: int) -> np.ndarray:
+    """``resample_poly(samples, 1, step)``, in blocks on a few threads. Every value is the same."""
+    n_out = -(-len(samples) // step)
+
+    def block(first: int) -> np.ndarray:
+        # Its filter reaches 10 output samples to either side.
+        lo, last = max(0, first - _DECIMATE_MARGIN), min(n_out, first + _DECIMATE_BLOCK)
+        part = resample_poly(samples[lo * step : (last + _DECIMATE_MARGIN) * step], 1, step)
+        return part[first - lo : last - lo]
+
+    starts = range(0, n_out, _DECIMATE_BLOCK)
+    if len(starts) < 2:
+        return resample_poly(samples, 1, step)
+    with ThreadPoolExecutor(_THREADS) as pool:
+        return np.concatenate(list(pool.map(block, starts)))
+
+
+def _timing_errors(sounds: np.ndarray, templates: np.ndarray) -> np.ndarray:
+    """Expected error, in samples, of matching each sound to its template: its noise, as the match responds to it."""
+    def dot(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        return np.einsum("ij,ij->i", a, b)
+
+    length = sounds.shape[1]
+    slopes = np.gradient(templates, axis=1)
+    gains = dot(sounds, templates) / np.maximum(dot(templates, templates), 1e-20)
+    noise = sounds - gains[:, None] * templates
     # The noise counts as much as it resembles the template's slope, averaged over where it could have fallen.
-    response = np.sqrt(np.sum(fftconvolve(noise, slope) ** 2) / len(sound))
-    return float(response / (max(np.dot(slope, slope), 1e-20) * max(gain, 0.2)))
+    size = next_fast_len(2 * length - 1, real=True)
+    response = irfft(rfft(noise, size, axis=1) * rfft(slopes, size, axis=1), size, axis=1)[:, : 2 * length - 1]
+    return np.sqrt(dot(response, response) / length) / (np.maximum(dot(slopes, slopes), 1e-20) * np.maximum(gains, 0.2))
+
+
+def _match(around: np.ndarray, aligned: np.ndarray, first: int, last: int, search: int) -> Tuple[np.ndarray, np.ndarray]:
+    """The shift of beats *first* to *last*, and its expected error, both in samples."""
+    size = min(_TEMPLATE_BEATS, len(aligned))
+    beats = np.arange(first, last)
+    group = np.clip(beats - _TEMPLATE_BEATS // 2, 0, len(aligned) - size)  # the first beat of each one's template
+    groups = sliding_window_view(aligned, size, axis=0)[group[0] : group[-1] + 1]
+    templates = np.median(groups, axis=-1)[group - group[0]]
+    sounds = sliding_window_view(around[first:last], aligned.shape[1], axis=1)  # beat, shift, sample
+    match = np.einsum("ijk,ik->ij", sounds, templates)
+    norm = np.sqrt(np.einsum("ijk,ijk->ij", sounds, sounds)) * np.linalg.norm(templates, axis=1)[:, None]
+    match = match / np.maximum(norm, 1e-12)
+
+    shift, error = np.zeros(len(beats)), np.full(len(beats), np.inf)
+    best = np.argmax(match, axis=1)
+    # A best match at the edge of the search is not a peak.
+    k = np.flatnonzero((match[np.arange(len(beats)), best] >= _MIN_MATCH) & (best > 0) & (best < match.shape[1] - 1))
+    if len(k):
+        j = best[k]
+        before, at, after = match[k, j - 1], match[k, j], match[k, j + 1]
+        curve = before - 2.0 * at + after
+        flat = curve == 0
+        shift[k] = j - search + np.where(flat, 0.0, 0.5 * (before - after) / np.where(flat, 1.0, curve))
+        error[k] = _timing_errors(sounds[k, j], templates[k])
+    return shift, error
 
 
 def refine_beat_times(
@@ -59,7 +114,7 @@ def refine_beat_times(
         return times.copy(), np.full(len(times), np.inf)
     step = max(1, int(sample_rate // _RATE_HZ))
     if step > 1:
-        samples = resample_poly(samples, 1, step)
+        samples = _decimate(samples, step)
     rate = sample_rate / step
     sos = butter(4, _BAND_HZ, btype="band", fs=rate, output="sos")
     half, search = int(round(_HALF_SEC * rate)), int(round(_SEARCH_SEC * rate))
@@ -69,20 +124,11 @@ def refine_beat_times(
     around = x[at[:, None] + np.arange(-half - search, half + search + 1)]
 
     shift = np.zeros(len(times))  # in samples
-    for _ in range(_PASSES):
-        aligned = x[(at + np.rint(shift).astype(np.int64))[:, None] + np.arange(-half, half + 1)]
-        shift, error = np.zeros(len(times)), np.full(len(times), np.inf)
-        for k in range(len(times)):
-            first = max(0, min(k - _TEMPLATE_BEATS // 2, len(times) - _TEMPLATE_BEATS))
-            template = np.median(aligned[first : first + _TEMPLATE_BEATS], axis=0)
-            match = np.correlate(around[k], template, "valid")
-            norm = np.sqrt(np.convolve(around[k] ** 2, np.ones(len(template)), "valid")) * np.linalg.norm(template)
-            match = match / np.maximum(norm, 1e-12)
-            j = int(np.argmax(match))
-            # A best match at the edge of the search is not a peak.
-            if match[j] >= _MIN_MATCH and 0 < j < len(match) - 1:
-                curve = match[j - 1] - 2.0 * match[j] + match[j + 1]
-                between = 0.5 * (match[j - 1] - match[j + 1]) / curve if curve else 0.0
-                shift[k] = j - search + between
-                error[k] = _timing_error(around[k, j : j + len(template)], template)
+    with ThreadPoolExecutor(_THREADS) as pool:
+        for _ in range(_PASSES):
+            aligned = x[(at + np.rint(shift).astype(np.int64))[:, None] + np.arange(-half, half + 1)]
+            parts = pool.map(
+                lambda first: _match(around, aligned, first, min(first + _BEAT_BLOCK, len(times)), search),
+                range(0, len(times), _BEAT_BLOCK))
+            shift, error = (np.concatenate(column) for column in zip(*parts))
     return times + shift / rate, error / rate

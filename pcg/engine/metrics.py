@@ -6,11 +6,11 @@ Computes instantaneous & smoothed BPM, the recovery window, and windowed/global 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Sequence, Tuple
+from functools import cache
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.ndimage import median_filter
-from scipy.signal import lombscargle
 
 from .config import MetricsConfig
 from .math_utils import (
@@ -95,19 +95,44 @@ def _segment(rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsCon
     return slice(lo, hi)
 
 
-def _band_powers(rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsConfig) -> Optional[Dict[str, float]]:
+class _Waves:
+    """Cosine and sine of every HRV frequency at every beat, for time windows of one length.
+
+    A Lomb-Scargle periodogram does not depend on where time starts, so overlapping windows can share them.
+    """
+
+    def __init__(self, rr: _RrSeries, length_sec: float) -> None:
+        # Four points per resolvable frequency step (1 / window length).
+        self.freqs = np.arange(_VLF_HZ[0], _HF_HZ[1], 0.25 / length_sec)
+        phase = np.outer(rr.end - rr.end[0], 2.0 * np.pi * self.freqs)
+        self.cos, self.sin = np.cos(phase), np.sin(phase)
+
+    def periodogram(self, y: np.ndarray, beats: np.ndarray) -> np.ndarray:
+        """``scipy.signal.lombscargle`` of the values *y* at *beats* (indices)."""
+        c, s, n = self.cos[beats], self.sin[beats], len(y)
+        cc, cs = np.einsum("ij,ij->j", c, c) / n, np.einsum("ij,ij->j", c, s) / n
+        tau = 0.5 * np.arctan2(2.0 * cs, 2.0 * cc - 1.0)  # turned by this much, cosine and sine are uncorrelated
+        ct, st = np.cos(tau), np.sin(tau)
+        yc, ys = y @ c / n, y @ s / n
+        yc, ys = yc * ct + ys * st, ys * ct - yc * st
+        cc = cc * ct * ct + 2.0 * cs * ct * st + (1.0 - cc) * st * st
+        tiny = np.finfo(np.float64).epsneg
+        return 0.5 * n * (yc * yc / np.maximum(cc, tiny) + ys * ys / np.maximum(1.0 - cc, tiny))
+
+
+def _band_powers(
+    rr: _RrSeries, start_sec: float, length_sec: float, cfg: MetricsConfig, waves: Callable[[], _Waves],
+) -> Optional[Dict[str, float]]:
     """VLF/LF/HF power (ms^2) of the valid intervals inside one time window, or None if too few."""
     inside = _segment(rr, start_sec, length_sec, cfg)
     if inside is None:
         return None
-    ok = rr.valid[inside]
-    t, y = rr.end[inside][ok], rr.rr_ms[inside][ok]
+    beats = inside.start + np.flatnonzero(rr.valid[inside])
+    t, y = rr.end[beats], rr.rr_ms[beats]
     t = t - t[0]
     # Remove the mean and the heart-rate trend; either would leak into the low bands.
     y = y - np.polyval(np.polyfit(t, y, 1), t)
-    # Four points per resolvable frequency step (1 / window length).
-    freqs = np.arange(_VLF_HZ[0], _HF_HZ[1], 0.25 / length_sec)
-    pgram = lombscargle(t, y, 2.0 * np.pi * freqs)
+    freqs, pgram = waves().freqs, waves().periodogram(y, beats)
     psd = 2.0 * float(t[-1]) / (len(t) - 1) * pgram  # one-sided, integrates to the variance
 
     def band(edges: Tuple[float, float]) -> float:
@@ -172,6 +197,7 @@ def calculate_windowed_hrv(
     # LF needs about two minutes of data, far longer than the beat window at exercise heart rates.
     freq_sec = float(cfg.hrv_frequency_window_sec)
     times = np.empty(len(starts), dtype=np.float64)
+    waves = cache(lambda: _Waves(rr, freq_sec))
     rmssdc, sdnn, bpm, lf, hf, ratio = (np.full(len(starts), np.nan) for _ in range(6))
 
     for n, i in enumerate(starts):
@@ -186,7 +212,7 @@ def calculate_windowed_hrv(
             if len(diffs):
                 rmssdc[n] = float(np.sqrt(np.mean(diffs**2))) / (mean_ms / 1000.0)
         if cfg.enable_hrv_frequency_domain:
-            bp = _band_powers(rr, times[n] - 0.5 * freq_sec, freq_sec, cfg)
+            bp = _band_powers(rr, times[n] - 0.5 * freq_sec, freq_sec, cfg, waves)
             if bp is not None:
                 lf[n], hf[n] = bp["lf_power"], bp["hf_power"]
                 ratio[n] = _ratio(lf[n], hf[n])
@@ -219,7 +245,8 @@ def calculate_global_hrv_frequency(
     if last - first < cfg.hrv_global_min_duration_sec:
         return None
     seg = min(_GLOBAL_SEGMENT_SEC, last - first)
-    segments = [_band_powers(rr, first + k * seg, seg, cfg) for k in range(int((last - first) // seg))]
+    waves = cache(lambda: _Waves(rr, seg))
+    segments = [_band_powers(rr, first + k * seg, seg, cfg, waves) for k in range(int((last - first) // seg))]
     used = [s for s in segments if s is not None]
     if not used:
         return None

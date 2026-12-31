@@ -125,4 +125,5 @@ def predict_states(spectrogram: np.ndarray, networks: Sequence[Dict[str, np.ndar
     n_bins = networks[0]["down0_w0"].shape[1]
     if spectrogram.shape[1] != n_bins:
         raise ValueError(f"Spectrogram has {spectrogram.shape[1]} frequency bins, but frame model expects {n_bins}")
-    return sum(state_probabilities(state_logits(spectrogram, net)) for net in networks) / len(networks)
+    with ThreadPoolExecutor(max_workers=len(networks)) as pool:
+        return sum(pool.map(lambda net: state_probabilities(state_logits(spectrogram, net)), networks)) / len(networks)

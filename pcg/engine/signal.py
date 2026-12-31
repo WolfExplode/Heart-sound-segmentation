@@ -6,6 +6,8 @@ so ``ConditionedSignal`` is completely immutable downstream.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, insort
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from fractions import Fraction
 import logging
@@ -64,11 +66,15 @@ def _hilbert_envelope(x: np.ndarray) -> np.ndarray:
     return np.abs(ifft(spec)[:n]).astype(np.float64)
 
 
+def _resampled_length(n: int, orig_sr: int, target_sr: int) -> int:
+    return n if orig_sr == target_sr else int(math.ceil(n * (float(target_sr) / float(orig_sr))))
+
+
 def _resample(samples: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
     """High-quality bandlimited resampling via libsoxr (SciPy polyphase fallback)."""
     if orig_sr == target_sr or samples.size == 0:
         return samples.copy()
-    n_target = int(math.ceil(samples.size * (float(target_sr) / float(orig_sr))))
+    n_target = _resampled_length(samples.size, orig_sr, target_sr)
     if _soxr is not None:
         out = _soxr.resample(samples, orig_sr, target_sr, quality="HQ")
     else:
@@ -86,10 +92,15 @@ def _resample(samples: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
 
 
 def _trim_start(samples: np.ndarray, sample_rate: int, start_sec: float) -> np.ndarray:
-    if start_sec <= 0.0 or sample_rate <= 0 or samples.size == 0:
-        return samples
-    skip = min(int(round(start_sec * sample_rate)), max(0, samples.size - 1))
+    skip = _trimmed(samples.size, sample_rate, start_sec)
     return samples[skip:] if skip > 0 else samples
+
+
+def _trimmed(n: int, sample_rate: int, start_sec: float) -> int:
+    """How many of *n* samples ``_trim_start`` takes away."""
+    if start_sec <= 0.0 or sample_rate <= 0 or n == 0:
+        return 0
+    return min(int(round(start_sec * sample_rate)), n - 1)
 
 
 def _centered_moving_average(x: np.ndarray, window: int) -> np.ndarray:
@@ -184,6 +195,16 @@ def _dense_troughs_interp(n: int, indices: np.ndarray, amplitudes: np.ndarray) -
     return out
 
 
+def _sorted_quantile(values: List[float], q: float) -> float:
+    """``np.quantile`` of values that are sorted already, to the last bit."""
+    at = (len(values) - 1) * q
+    k = int(at)
+    if k >= len(values) - 1:
+        return values[-1]
+    low, high, t = values[k], values[k + 1], at - k
+    return high - (high - low) * (1.0 - t) if t >= 0.5 else low + (high - low) * t
+
+
 def _rolling_quantile(y: np.ndarray, window: int, q: float, min_periods: int = 3) -> np.ndarray:
     arr = np.ascontiguousarray(np.asarray(y, dtype=np.float64))
     n = arr.shape[0]
@@ -216,12 +237,21 @@ def _rolling_quantile(y: np.ndarray, window: int, q: float, min_periods: int = 3
             out[i0:i1] = q_seg[half_l : (r1 - r0) - half_r]
             handled[i0:i1] = True
 
-    for i in np.flatnonzero(~handled):
-        lo, hi = max(0, int(i) - half_l), min(n, int(i) + half_r + 1)
-        vals = arr[lo:hi]
-        vals = vals[np.isfinite(vals)]
-        if vals.size >= min_periods:
-            out[i] = float(np.quantile(vals, q))
+    # Elsewhere the window is cut short or has gaps. It is kept sorted while it slides.
+    window: List[float] = []
+    was_lo = was_hi = 0
+    for i in np.flatnonzero(~handled).tolist():
+        lo, hi = max(0, i - half_l), min(n, i + half_r + 1)
+        if lo >= was_hi:
+            window = np.sort(arr[lo:hi][fin[lo:hi]]).tolist()
+        else:
+            for v in arr[was_hi:hi][fin[was_hi:hi]].tolist():
+                insort(window, v)
+            for v in arr[was_lo:lo][fin[was_lo:lo]].tolist():
+                del window[bisect_left(window, v)]
+        was_lo, was_hi = lo, hi
+        if len(window) >= min_periods:
+            out[i] = _sorted_quantile(window, float(q))
 
     fin_out = np.flatnonzero(np.isfinite(out))
     if fin_out.size == 0:
@@ -447,11 +477,18 @@ def compute_spectrogram(
 
 def condition_signal(audio: AudioSignal, cfg: SignalConfig = SignalConfig()) -> ConditionedSignal:
     """Pure signal conditioning: AudioSignal -> immutable ConditionedSignal."""
+    with ThreadPoolExecutor(2) as pool:  # SciPy and NumPy let another thread run during their long steps
+        return _condition(audio, cfg, pool)
+
+
+def _condition(audio: AudioSignal, cfg: SignalConfig, pool: ThreadPoolExecutor) -> ConditionedSignal:
     target_sr = int(cfg.target_sample_rate)
     start_sec = max(0.0, float(cfg.analysis_start_sec))
 
+    n = _resampled_length(audio.samples.size, audio.sample_rate, target_sr)
+    n -= _trimmed(n, target_sr, start_sec)
+    inverse = pool.submit(_compute_inverse_band_envelope, audio.samples, audio.sample_rate, target_sr, n, cfg)
     downsampled = _trim_start(_resample(audio.samples, audio.sample_rate, target_sr), target_sr, start_sec)
-    inverse_env = _compute_inverse_band_envelope(audio.samples, audio.sample_rate, target_sr, len(downsampled), cfg)
 
     notched, hum_hz = _detect_and_remove_hum(downsampled.astype(np.float64, copy=False), target_sr, cfg)
     nyquist = 0.5 * target_sr
@@ -461,11 +498,13 @@ def condition_signal(audio: AudioSignal, cfg: SignalConfig = SignalConfig()) -> 
     sos = butter(cfg.bandpass_order, [cfg.bandpass_low_hz / nyquist, cfg.bandpass_high_hz / nyquist],
                  btype="band", output="sos")
     filtered = sosfiltfilt(sos, notched)
+    spectrogram = pool.submit(compute_spectrogram, filtered, target_sr, cfg)
 
     env_raw = _hilbert_envelope(filtered)
     smooth_w = max(1, int(cfg.envelope_smooth_window_ms * target_sr / 1000.0))
     bandpass_env = _centered_moving_average(env_raw, smooth_w)
 
+    inverse_env = inverse.result()
     noise_removed: Optional[np.ndarray] = None
     if inverse_env is not None and len(inverse_env) == len(bandpass_env):
         noise_removed = np.maximum(0.0, bandpass_env - inverse_env.astype(np.float64))
@@ -473,7 +512,6 @@ def condition_signal(audio: AudioSignal, cfg: SignalConfig = SignalConfig()) -> 
     primary_env = noise_removed if noise_removed is not None else bandpass_env
     noise_floor, troughs = compute_dynamic_noise_floor(primary_env, target_sr, cfg)
     noise_segments = compute_noise_segments(inverse_env, target_sr, cfg) if inverse_env is not None else ()
-    spec = compute_spectrogram(filtered, target_sr, cfg)
 
     return ConditionedSignal(
         bandpass_envelope=bandpass_env,
@@ -483,7 +521,7 @@ def condition_signal(audio: AudioSignal, cfg: SignalConfig = SignalConfig()) -> 
         inverse_band_envelope=inverse_env,
         noise_removed_envelope=noise_removed,
         analysis_audio=filtered,
-        spectrogram=spec,
+        spectrogram=spectrogram.result(),
         frame_rate=cfg.frame_rate,
         noise_segments=noise_segments,
         detected_hum_hz=hum_hz,
