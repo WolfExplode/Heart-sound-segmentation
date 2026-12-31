@@ -268,10 +268,11 @@ def build(
     config: Optional[EngineConfig] = None,
     progress: Optional[ProgressFn] = None,
     cuts: Sequence[float] = (),
+    decoded: Optional[audio.Audio] = None,
 ) -> List[Analysis]:
     """Decode *recording_path* once via ``pcg.audio`` and build one ``Analysis`` per channel.
 
-    The stretches between *cuts* (seconds) are analyzed as separate recordings.
+    The stretches between *cuts* (seconds) are analyzed as separate recordings. *decoded* is the audio, if at hand.
     """
     clean_run = {}
     if run_settings:
@@ -287,7 +288,7 @@ def build(
     dur = audio.duration_sec(path)
     out: List[Analysis] = []
 
-    for ch, signal_in in audio.engine_signals(path, channel):
+    for ch, signal_in in audio.engine_signals(path, channel, decoded):
         def _prog(msg: str, _ch=ch) -> None:
             if progress:
                 progress(msg if _ch == audio.CHANNEL_MIXED else f"[{_ch}] {msg}")

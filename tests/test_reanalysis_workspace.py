@@ -266,15 +266,15 @@ def test_first_open_hashes_off_the_ui_thread_then_finishes_opening(workspace, mo
     wav = tmp_path / "first.wav"
     sf.write(wav, np.zeros(2000, dtype=np.int16), 2000, subtype="PCM_16")
     release = threading.Event()
-    real_fingerprint = analysis.audio.fingerprint
+    real_identify = analysis.audio.identify
     hashed_on = []
 
-    def slow_fingerprint(path):
+    def slow_identify(path):
         hashed_on.append(threading.current_thread() is threading.main_thread())
         release.wait(5)
-        return real_fingerprint(path)
+        return real_identify(path)
 
-    monkeypatch.setattr(analysis.audio, "fingerprint", slow_fingerprint)
+    monkeypatch.setattr(analysis.audio, "identify", slow_identify)
     reruns = []
     monkeypatch.setattr(ws, "rerun", lambda: reruns.append(ws.fingerprint))
     monkeypatch.setattr(ws, "_load_audio", lambda: None)
@@ -287,7 +287,7 @@ def test_first_open_hashes_off_the_ui_thread_then_finishes_opening(workspace, mo
     release.set()
     assert _wait_until(lambda: bool(ws.fingerprint))
     assert hashed_on == [False]
-    assert ws.fingerprint == real_fingerprint(wav)
+    assert ws.fingerprint == real_identify(wav)[0]
     assert reruns == [ws.fingerprint]  # no saved Analysis: the open continued into a run
     assert ws.status.text() == ""
     assert ws.library.fingerprints.lookup(wav) == ws.fingerprint  # cached: next open is synchronous
@@ -302,8 +302,8 @@ def test_superseded_first_open_is_ignored(workspace, monkeypatch, tmp_path):
         sf.write(p, np.full(2000, v, dtype=np.int16), 2000, subtype="PCM_16")
     fast_fp = ws.library.fingerprints.get(fast)  # cached: opens synchronously
     release = threading.Event()
-    real_fingerprint = analysis.audio.fingerprint
-    monkeypatch.setattr(analysis.audio, "fingerprint", lambda p: (release.wait(5), real_fingerprint(p))[1])
+    real_identify = analysis.audio.identify
+    monkeypatch.setattr(analysis.audio, "identify", lambda p: (release.wait(5), real_identify(p))[1])
     monkeypatch.setattr(ws, "rerun", lambda: None)
     monkeypatch.setattr(ws, "_load_audio", lambda: None)
 
@@ -324,8 +324,8 @@ def test_rerun_during_first_open_waits_for_the_saved_analysis_settings(workspace
     wav = tmp_path / "moved.wav"
     sf.write(wav, np.zeros(2000, dtype=np.int16), 2000, subtype="PCM_16")
     release = threading.Event()
-    real_fingerprint = analysis.audio.fingerprint
-    monkeypatch.setattr(analysis.audio, "fingerprint", lambda p: (release.wait(5), real_fingerprint(p))[1])
+    real_identify = analysis.audio.identify
+    monkeypatch.setattr(analysis.audio, "identify", lambda p: (release.wait(5), real_identify(p))[1])
     saved = SimpleNamespace(channel="left", run_settings={"analysis_start_sec": 2.0})
     monkeypatch.setattr(ws.library, "latest", lambda fp: "saved.analysis.zip")
     monkeypatch.setattr(ws, "_load_analysis", lambda path, keep_view: setattr(ws, "analysis", saved))

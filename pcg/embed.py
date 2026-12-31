@@ -5,6 +5,7 @@ WAV has no Synopsis, so there it is an INFO entry. The audio is untouched, so th
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import json
 import os
@@ -186,7 +187,8 @@ def _same_audio(old: Path, new: Path, fingerprint: str) -> bool:
         if _media_index(old) == _media_index(new):
             return True
     elif kind in (".mkv", ".mka"):
-        a, b = _audio_packets(old), _audio_packets(new)
+        with ThreadPoolExecutor(2) as pool:
+            a, b = pool.map(_audio_packets, (old, new))
         if a and a == b:
             return True
     return audio.fingerprint(new) == fingerprint

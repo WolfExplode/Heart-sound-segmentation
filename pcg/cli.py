@@ -1,5 +1,6 @@
 """Command line: `python -m pcg <command>`.
 
+    label    PATHS...                          analyze, then write the BPM into the file and its name
     analyze  PATHS...                          run the engine, store Analyses in the library
     reanalyze-range RECORDING --from S --to S  rerun a selection, return labels as JSON
     query    PATHS...                          heart rate per Recording as JSON or CSV, for agents
@@ -21,9 +22,14 @@ import re
 import sys
 from typing import List, Optional, Tuple
 
-from pcg import analysis, annotation, audio, batch, context, embed, export, hrv_compare, query, recording_metadata
-from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv, write_rr_csv, write_trend_csv
-from pcg.trend import bpm_peak, bpm_trend
+from pcg import deferred_scipy
+
+with deferred_scipy.deferred():
+    from pcg import (
+        analysis, annotation, audio, batch, context, embed, export, hrv_compare, label, query, recording_metadata,
+    )
+    from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv, write_rr_csv, write_trend_csv
+    from pcg.trend import bpm_peak, bpm_trend
 
 
 def _utf8_stdio() -> None:
@@ -48,7 +54,30 @@ def open_latest(path: str, lib: analysis.Library, channel: Optional[str] = None)
     return a
 
 
+def _bpm_range(bpm) -> str:
+    return f"{bpm['start_bpm']:.0f}, {bpm['min_bpm']:.0f}-{bpm['max_bpm']:.0f} BPM" if bpm else "no BPM"
+
+
+def cmd_label(args) -> int:
+    deferred_scipy.load_in_background()  # while FFmpeg decodes
+    paths = batch.collect(args.paths)
+    if not paths:
+        print("no audio files found", file=sys.stderr)
+        return 1
+
+    def on_done(r: label.Labelled) -> None:
+        saved = "" if r.analyzed else "  (saved Analysis)"
+        print(f"{'PROBLEM' if r.problems else 'ok     '} {r.path.name}: {_bpm_range(r.bpm)}{saved}", flush=True)
+        for text in [*r.problems, *(f"the BPM may be wrong: {w}" for w in r.warnings)]:
+            print(f"        {text}", flush=True)
+
+    print(f"labelling {len(paths)} recording{'s' * (len(paths) > 1)}...", flush=True)
+    results = label.label(paths, _library(args), jobs=args.jobs, on_done=on_done)
+    return 1 if any(r.problems for r in results) else 0
+
+
 def cmd_analyze(args) -> int:
+    deferred_scipy.load_in_background()  # while FFmpeg decodes
     lib = _library(args)
     paths = batch.collect(args.paths)
     if not paths:
@@ -75,7 +104,7 @@ def cmd_analyze(args) -> int:
             print(f"FAILED  {name}: {r.error}", flush=True)
             return
         for bpm, gate_failed, reasons in zip(r.bpm, r.gate_failed, r.gate_reasons):
-            rng = f"{bpm['start_bpm']:.0f}, {bpm['min_bpm']:.0f}-{bpm['max_bpm']:.0f} BPM" if bpm else "no BPM"
+            rng = _bpm_range(bpm)
             gate = f"  GATE: {'; '.join(reasons)}" if gate_failed else ""
             if not args.progress_json:
                 print(f"ok      {name}: {rng}{gate}", flush=True)
@@ -317,12 +346,15 @@ def cmd_embed(args) -> int:
 
 
 def cmd_app(args) -> int:
-    from pcg.app.main import main as app_main
+    with deferred_scipy.deferred():
+        from pcg.app.main import main as app_main
 
     return app_main(list(args.paths), library=args.library, analyze=args.analyze)
 
 
-COMMANDS = ("analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "separate", "rename", "embed", "app")
+COMMANDS = (
+    "label", "analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "separate", "rename", "embed", "app",
+)
 
 
 def _cut_times(text: str) -> Tuple[float, ...]:
@@ -341,6 +373,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--library", default=None, help="Override PCG_LIBRARY or default library folder")
     sub = ap.add_subparsers(dest="command")
+
+    p = sub.add_parser("label", help="analyze recordings and write the BPM into the files and their names")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("-j", "--jobs", type=int, default=label.MAX_JOBS)
+    p.set_defaults(func=cmd_label)
 
     p = sub.add_parser("analyze", help="run the engine on recordings")
     p.add_argument("paths", nargs="+")

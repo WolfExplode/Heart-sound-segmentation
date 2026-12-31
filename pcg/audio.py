@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 from typing import Dict, Iterator, List, Optional, Tuple
 
@@ -145,18 +146,24 @@ def _decode_ffmpeg(path: Path) -> Tuple[np.ndarray, int]:
             raise AudioError(f"No audio stream found in {path.name}")
         sr = int(streams[0]["sample_rate"])
         channels = max(1, int(streams[0].get("channels", 1)))
-        raw = subprocess.check_output(
-            [
-                "ffmpeg", "-v", "error", "-i", str(path),
-                "-vn", "-map", "0:a:0", "-f", "f32le", "pipe:1",
-            ],
-            creationflags=flags,
-        )
+        # Through a file, because a pipe on Windows passes 4 KB at a time, which takes up to ten times as long as decoding.
+        fd, name = tempfile.mkstemp(prefix="pcg-", suffix=".f32")
+        os.close(fd)
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(path),
+                    "-vn", "-map", "0:a:0", "-f", "f32le", name,
+                ],
+                check=True, creationflags=flags,
+            )
+            arr = np.fromfile(name, dtype="<f4")
+        finally:
+            os.unlink(name)
     except AudioError:
         raise
     except Exception as exc:
         raise AudioError(f"Cannot decode {path.name} via ffmpeg: {exc}") from exc
-    arr = np.frombuffer(raw, dtype="<f4")
     n_frames = arr.size // channels
     shaped = np.ascontiguousarray(arr[: n_frames * channels].reshape(n_frames, channels), dtype=np.float32)
     return shaped, sr
@@ -169,30 +176,39 @@ def _soundfile_dtype(info) -> str:
     return "float64" if sub == "DOUBLE" else "float32"
 
 
-def _decoded_blocks(path: Path) -> Tuple[int, int, Iterator[np.ndarray]]:
-    """Return ``(sample_rate, channels, native-dtype blocks)`` for canonical fingerprinting."""
+def _pcm16_blocks(samples: np.ndarray) -> Iterator[np.ndarray]:
+    for i in range(0, len(samples), _BLOCK_FRAMES):
+        yield np.clip(np.rint(samples[i:i + _BLOCK_FRAMES] * 32767.0), -32768, 32767).astype(np.int16)
+
+
+def _decoded_blocks(path: Path) -> Tuple[int, int, Iterator[np.ndarray], Optional[Audio]]:
+    """``(sample_rate, channels, native-dtype blocks)`` for canonical fingerprinting, and the audio if FFmpeg decoded it."""
     if is_wfdb(path):
         raw, rate = _read_wfdb(path)
-        return rate, 1, iter([raw])
+        return rate, 1, iter([raw]), None
     try:
         info = sf.info(str(path))
         dtype = _soundfile_dtype(info)
         blocks = sf.blocks(str(path), blocksize=_BLOCK_FRAMES, dtype=dtype, always_2d=True)
-        return int(info.samplerate), int(info.channels), blocks
+        return int(info.samplerate), int(info.channels), blocks, None
     except (sf.LibsndfileError, RuntimeError):
         samples, sr = _decode_ffmpeg(path)
-        pcm = np.clip(np.rint(samples * 32767.0), -32768, 32767).astype(np.int16)
-        return sr, int(pcm.shape[1]), iter([pcm])
+        return sr, int(samples.shape[1]), _pcm16_blocks(samples), Audio(samples, sr)
 
 
 def fingerprint(path: os.PathLike | str) -> str:
     """Content hash of decoded audio samples, sample rate, and channel count."""
-    sr, ch, blocks = _decoded_blocks(Path(path))
+    return identify(path)[0]
+
+
+def identify(path: os.PathLike | str) -> Tuple[str, Optional[Audio]]:
+    """The fingerprint, and the same as ``load`` if that was decoded on the way, so it need not be done again."""
+    sr, ch, blocks, decoded = _decoded_blocks(Path(path))
     h = hashlib.blake2b(digest_size=16)
     h.update(f"{_FINGERPRINT_VERSION}:{sr}:{ch}:".encode())
     for block in blocks:
         h.update(np.ascontiguousarray(block).tobytes())
-    return h.hexdigest()
+    return h.hexdigest(), decoded
 
 
 class FingerprintCache:
@@ -210,14 +226,18 @@ class FingerprintCache:
             pass
 
     def get(self, path: os.PathLike | str) -> str:
+        return self.identify(path)[0]
+
+    def identify(self, path: os.PathLike | str) -> Tuple[str, Optional[Audio]]:
+        """Like ``audio.identify``; without the audio if the fingerprint is cached."""
         p = Path(path).resolve()
         st = p.stat()
         hit = self._lookup(p, st)
         if hit is not None:
-            return hit
-        fp = fingerprint(p)
+            return hit, None
+        fp, decoded = identify(p)
         self.record(p, fp, st.st_size, st.st_mtime_ns)
-        return fp
+        return fp, decoded
 
     def lookup(self, path: os.PathLike | str) -> Optional[str]:
         """Cached fingerprint if the file is unchanged since it was hashed; never decodes audio."""
@@ -296,11 +316,13 @@ def load_range(path: os.PathLike | str, start: float, end: float) -> Tuple[Audio
         return Audio(np.ascontiguousarray(audio.samples[first:stop]), sr), first / float(sr)
 
 
-def engine_signals(path: os.PathLike | str, channel_mode: str = CHANNEL_MIXED) -> List[Tuple[str, AudioSignal]]:
-    """Decode ``path`` once into one ``(channel_name, AudioSignal)`` pair per requested channel."""
+def engine_signals(
+    path: os.PathLike | str, channel_mode: str = CHANNEL_MIXED, decoded: Optional[Audio] = None,
+) -> List[Tuple[str, AudioSignal]]:
+    """Decode ``path`` once, unless it is *decoded*, into one ``(channel_name, AudioSignal)`` pair per requested channel."""
     if channel_mode not in CHANNEL_MODES:
         raise ValueError(f"channel mode {channel_mode!r}; expected one of {CHANNEL_MODES}")
-    audio = load(path)
+    audio = decoded if decoded is not None else load(path)
     if audio.channels == 1 or channel_mode == CHANNEL_MIXED:
         wanted = [CHANNEL_MIXED]
     elif channel_mode == CHANNEL_ALL:

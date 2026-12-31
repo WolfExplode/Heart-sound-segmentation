@@ -8,7 +8,7 @@ from typing import List, Optional
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from pcg import analysis as A
-from pcg import audio as pcg_audio
+from pcg import audio as pcg_audio, deferred_scipy
 
 from . import icon, theme
 from .run_screen import RunScreen
@@ -156,6 +156,7 @@ def main(paths: Optional[List[str]] = None, library: Optional[str] = None, analy
     # Windows maximizes the frame at once, but Qt lays the content out to match only when it handles
     # the resize event. Do that before opening a recording blocks the event loop.
     app.processEvents(QtCore.QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+    deferred_scipy.load_in_background()  # ready by the time a recording needs it
     paths = [str(Path(p).resolve()) for p in (paths or [])]
     if paths:
         win.run_screen.add_paths(paths)

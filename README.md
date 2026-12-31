@@ -84,6 +84,7 @@ Help → Keys lists the rest.
 ## Command line
 
 ```powershell
+python -m pcg label rec.mp4                       # all in one: analyze, put the BPM curve into the file and the BPM into its name
 python -m pcg analyze inputs/ -j 8 --rename       # analyze, store in the library, tag filenames
 python -m pcg export rec.wav --bpm-csv bpm.csv --summary summary.txt --chart bpm.png
 python -m pcg export rec.wav --rr-csv beats.csv   # every S1-S1 interval, for other HRV tools
@@ -95,6 +96,9 @@ python -m pcg separate rec.wav                    # split into S1.wav, S2.wav an
 python -m pcg rename inputs/                      # tag filenames from existing Analyses
 python -m pcg embed inputs/                       # put the BPM curve into the files themselves
 ```
+
+`label` does the same as Run followed by "Write BPM to files", without opening the app, so it suits a button in a file
+manager. It uses the saved Analysis if that is not stale.
 
 Add `--source annotation` to `export` for the BPM curve of your corrected labels. The CSV also works
 with the [Blender graphing project](https://github.com/WolfExplode/bpm_analysis/tree/7ee71df6c113560c272258663925d8e1670ad679/Blender%20BPM%20tool).
@@ -294,11 +298,13 @@ pcg/
   annotation.py             Canonical Annotation (.annotation.json) & pure span edits
   analysis.py               Library (.analysis.zip) persistence, code_fingerprint (.py + .npz), config codec
   batch.py                  Parallel batch runner & BPM filename tags
-  cli.py                    python -m pcg analyze | query | compare-hrv | reanalyze-range | inspect | export | rename | embed | app
+  cli.py                    python -m pcg label | analyze | query | compare-hrv | reanalyze-range | inspect | export | rename | embed | app
   clock.py                  hh:mm:ss.xxx time formatting
   context.py                Plain-text window dump for inspection
   embed.py                  The BPM curve in a recording's own metadata
   export.py                 Non-GUI BPM CSV & text summary export
+  label.py                  Analyze, embed and rename in one step, for file managers
+  deferred_scipy.py         Loads SciPy after the window appears
   hrv_compare.py            HRV of one part of a Recording against another at the same BPM
   query.py                  Heart rate per Recording as JSON or CSV, for agents and scripts
   reanalysis.py             Selected-range reanalysis on in-memory AudioSignal

@@ -199,6 +199,7 @@ def analyze(
     library_root: str,
     fingerprint: str,
     progress: Optional[Callable[[str], None]] = None,
+    decoded: Optional[audio.Audio] = None,
 ) -> JobResult:
     from pcg import annotation
 
@@ -208,7 +209,7 @@ def analyze(
         built = analysis.build(
             job.path, fingerprint=fingerprint, channel=settings.channel,
             run_settings=settings.engine_settings(job.start_sec),
-            progress=progress, cuts=cuts,
+            progress=progress, cuts=cuts, decoded=decoded,
         )
         res = JobResult(job.path, True)
         for a in built:
@@ -227,16 +228,16 @@ def _analyze_in_worker(
     job_dict: Dict, settings_dict: Dict, library_root: str, fingerprint: Optional[str],
 ) -> JobResult:
     logging.basicConfig(level=logging.WARNING)
-    computed = None
+    computed = decoded = None
     if fingerprint is None:
         # Hash here rather than in the parent so uncached Recordings are fingerprinted in parallel.
         try:
             st = os.stat(job_dict["path"])
-            fingerprint = audio.fingerprint(job_dict["path"])
+            fingerprint, decoded = audio.identify(job_dict["path"])
         except Exception as e:
             return JobResult(job_dict["path"], False, error=f"cannot read audio: {e}")
         computed = (fingerprint, st.st_size, st.st_mtime_ns)
-    res = analyze(Job(**job_dict), RunSettings(**settings_dict), library_root, fingerprint)
+    res = analyze(Job(**job_dict), RunSettings(**settings_dict), library_root, fingerprint, decoded=decoded)
     res.computed_fingerprint = computed
     return res
 
@@ -261,8 +262,7 @@ def run(
     parallel = n > 1 and len(jobs) > 1
     for job in jobs:
         try:
-            # In parallel runs only cache hits are resolved here; workers hash the rest concurrently.
-            prints[job.path] = library.fingerprints.lookup(job.path) if parallel else library.fingerprints.get(job.path)
+            prints[job.path] = library.fingerprints.lookup(job.path)  # the rest are hashed when it is their turn
         except Exception as e:
             r = JobResult(job.path, False, error=f"cannot read audio: {e}")
             results.append(r)
@@ -271,10 +271,10 @@ def run(
     todo = [j for j in jobs if j.path in prints]
     if not parallel or len(todo) <= 1:
         for job in todo:
-            fp = prints[job.path]
+            fp, decoded = prints[job.path], None
             if fp is None:
                 try:
-                    fp = library.fingerprints.get(job.path)
+                    fp, decoded = library.fingerprints.identify(job.path)
                 except Exception as e:
                     r = JobResult(job.path, False, error=f"cannot read audio: {e}")
                     results.append(r)
@@ -284,6 +284,7 @@ def run(
             r = analyze(
                 job, settings, str(library.root), fp,
                 progress=(lambda m, p=job.path: on_progress(p, m)) if on_progress else None,
+                decoded=decoded,
             )
             results.append(r)
             if on_done:
