@@ -214,7 +214,10 @@ def test_rename_releases_the_video_and_workspace_follows(app_setup, tmp_path, mo
             real(src, dst)
 
         monkeypatch.setattr("pcg.batch.os.rename", rename)
-        run.rename_selected()
+        monkeypatch.setattr("pcg.embed.embed", lambda path, lib: (True, ""))
+        run.save_bpm()
+        while run.busy():
+            app_setup.processEvents()
         now = path if locked else tmp_path / "recording [101,70-141bpm].wav"
         assert now.exists() and run.rows[0].path == ws.path == str(now)
         assert shown == [None, str(now)]

@@ -11,7 +11,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from pcg import analysis as A
-from pcg import audio as pcg_audio, batch
+from pcg import audio as pcg_audio, batch, embed
 from pcg.annotation import cuts_for_recording
 
 from . import theme
@@ -46,6 +46,7 @@ class RunScreen(QtWidgets.QWidget):
     rename_finished = QtCore.Signal(str, str)  # old path, path now (the same if the rename failed)
     analysis_finished = QtCore.Signal(str, list)  # successful Run-owned analysis: recording, analyses
     _status_ready = QtCore.Signal(str, str, str, object)  # path, result, stale, bpm
+    _saved = QtCore.Signal(object, object, str)  # row, bpm, why the curve is not in the file
 
     def __init__(self, settings: Settings, library: A.Library, parent=None):
         super().__init__(parent)
@@ -54,9 +55,13 @@ class RunScreen(QtWidgets.QWidget):
         self.rows: List[Row] = []
         self.workers: Dict[str, AnalyzeWorker] = {}
         self.pending: List[Row] = []
+        self._to_save: List[Row] = []
+        self._saving: List[Row] = []  # being written to now
+        self._not_saved: List[str] = []  # what to say when all are done
         self._log_row: Optional[Row] = None  # whose console log the panel shows
         self.setAcceptDrops(True)
         self._status_ready.connect(self._apply_status)
+        self._saved.connect(self._save_done)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -87,14 +92,16 @@ class RunScreen(QtWidgets.QWidget):
         self.tags = FilenameTags(self.settings)
         self.tags.toggled.connect(self.toggle_tag)
         self.tags.changed.connect(self._sync_tags)
-        self.rename_btn = QtWidgets.QPushButton("Write BPM into filenames", clicked=self.rename_selected)
+        self.save_btn = QtWidgets.QPushButton("Write BPM to files", clicked=self.save_bpm)
+        self.save_btn.setToolTip("Add the BPM range to the filename, and put the BPM curve into the file's own metadata\n"
+                                 "for other programs to show. The sound, picture and dates stay as they are.")
         self.stop_btn = QtWidgets.QPushButton("Stop", clicked=self.stop)
         self.run_btn = QtWidgets.QPushButton("Run", clicked=self.run)
         self.run_btn.setProperty("primary", True)
         bar.addStretch(1)
         self._tags_at = bar.count()
         bar.addWidget(self.tags)
-        bar.addWidget(self.rename_btn)
+        bar.addWidget(self.save_btn)
         bar.addWidget(_separator())
         for w in (self.stop_btn, self.run_btn):
             bar.addWidget(w)
@@ -337,7 +344,7 @@ class RunScreen(QtWidgets.QWidget):
         return [self.rows[i] for i in sorted({i.row() for i in self.table.selectionModel().selectedRows()})]
 
     def _run_rows(self, targets: List[Row]) -> None:
-        self.pending = [r for r in targets if r.path not in self.workers]
+        self.pending = [r for r in targets if r.path not in self.workers and r not in self._to_save + self._saving]
         for r in self.pending:
             r.status = "queued"
             r.log.clear()
@@ -349,6 +356,9 @@ class RunScreen(QtWidgets.QWidget):
 
     def stop(self) -> None:
         self.pending.clear()
+        for r in self._to_save:  # those under way are finished
+            self._set_status(r.path, "cancelled")
+        self._to_save.clear()
         for w in list(self.workers.values()):
             w.cancel()
 
@@ -421,14 +431,54 @@ class RunScreen(QtWidgets.QWidget):
             self.analysis_finished.emit(path, list(paths))
         self._pump()
 
-    def rename_selected(self) -> None:
-        sel = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
-        rows = [self.rows[i] for i in sel] or list(self.rows)
-        todo = [r for r in rows if r.bpm and r.path not in self.workers]
-        if not todo:
-            QtWidgets.QMessageBox.information(self, "Rename", "No analysed single-channel recordings selected.")
+    def save_bpm(self) -> None:
+        """Put the BPM curve into the selected files and the BPM range into their names, several files at a time."""
+        rows = [r for r in self._selected_rows() or self.rows if r.path not in self.workers]
+        if not rows or self._to_save or self._saving:
             return
-        self._rename_rows(todo, lambda r: batch.rename_with_bpm(r.path, r.bpm))
+        self._to_save, self._not_saved = rows, []
+        for w in (self.save_btn, self.tags):  # a name must not change while its file is replaced
+            w.setEnabled(False)
+        for r in rows:
+            self._set_status(r.path, "waiting to save")
+        self._save_more()
+
+    def _save_more(self) -> None:
+        while self._to_save and len(self._saving) < self.jobs.value():
+            r = self._to_save.pop(0)
+            self._saving.append(r)
+            self._set_status(r.path, "saving BPM")
+            self.rename_starting.emit(r.path)
+            # Not a daemon: a file is finished even if the app closes.
+            threading.Thread(target=self._save_work, args=(r, r.path, r.bpm), daemon=False).start()
+
+    def _save_work(self, r: Row, path: str, bpm: Optional[dict]) -> None:
+        try:
+            changed, why = embed.embed(path, self.library)
+            bpm = bpm or embed.saved_bpm(path, self.library)
+        except Exception as e:  # noqa: BLE001
+            changed, why = False, f"{type(e).__name__}: {e}"
+        self._saved.emit(r, bpm, "" if changed or why == embed.ALREADY else why)
+
+    def _save_done(self, r: Row, bpm: Optional[dict], why: str) -> None:
+        old, problems = r.path, [f"curve not embedded: {why}"] if why else []
+        if bpm:
+            said = self._rename_row(r, lambda r: batch.rename_with_bpm(r.path, bpm))
+            if said and said != batch.ALREADY_TAGGED:
+                problems.append(f"not renamed: {said}")
+        self._saving.remove(r)
+        self.rename_finished.emit(old, r.path)
+        self._set_status(r.path, "not saved" if problems else "saved")
+        if problems:
+            self._not_saved.append(f"{Path(old).name}: {'; '.join(problems)}")
+        self._save_more()
+        if self._saving:
+            return
+        for w in (self.save_btn, self.tags):
+            w.setEnabled(True)
+        self._sync_tags()
+        if self._not_saved:
+            QtWidgets.QMessageBox.information(self, "Some files were not fully saved", "\n".join(self._not_saved[:30]))
 
     def _sync_tags(self, *_) -> None:
         """A tag's button is lit when every selected filename has it."""
@@ -447,25 +497,15 @@ class RunScreen(QtWidgets.QWidget):
 
     def _rename_rows(self, rows: List[Row], rename: Callable[[Row], Tuple[Optional[Path], str]]) -> None:
         skipped, recheck = [], []
-        prints = self.library.fingerprints
         for r in rows:
             old = r.path
             if old in self.workers:
                 skipped.append(f"{Path(old).name}: it is being analysed")
                 continue
-            try:
-                fp = prints.lookup(old)
-            except OSError:
-                fp = None  # the rename reports the problem
             self.rename_starting.emit(old)
-            new, why = rename(r)
-            if new:
-                r.path = str(new)
-                if fp:  # the audio is the same, so the new name needs no second hashing
-                    st = new.stat()
-                    prints.record(new, fp, st.st_size, st.st_mtime_ns)
-                if r.status == "queued" and not r.result and r not in self.pending:
-                    recheck.append(r.path)  # a status check under way would report to the old name
+            why = self._rename_row(r, rename)
+            if r.path != old and r.status == "queued" and not r.result and r not in self.pending:
+                recheck.append(r.path)  # a status check under way would report to the old name
             if why:
                 skipped.append(f"{Path(old).name}: {why}")
             self.rename_finished.emit(old, r.path)
@@ -473,6 +513,26 @@ class RunScreen(QtWidgets.QWidget):
         self._check_status(recheck)
         if skipped:
             QtWidgets.QMessageBox.information(self, "Some files were not fully renamed", "\n".join(skipped[:30]))
+
+    def _rename_row(self, r: Row, rename: Callable[[Row], Tuple[Optional[Path], str]]) -> str:
+        """Returns what went wrong. Whoever has the file open must have let go of it."""
+        prints = self.library.fingerprints
+        try:
+            fp = prints.lookup(r.path)
+        except OSError:
+            fp = None  # the rename reports the problem
+        new, why = rename(r)
+        if new:
+            i = self._row_index(r.path)
+            r.path = str(new)
+            if fp:  # the audio is the same, so the new name needs no second hashing
+                st = new.stat()
+                prints.record(new, fp, st.st_size, st.st_mtime_ns)
+            if i >= 0:
+                self.table.blockSignals(True)
+                self._fill_row(i, r)
+                self.table.blockSignals(False)
+        return why
 
     def eventFilter(self, obj, ev) -> bool:
         if obj is self.table.viewport() and ev.type() == QtCore.QEvent.Type.MouseButtonDblClick:
@@ -524,7 +584,7 @@ class RunScreen(QtWidgets.QWidget):
         self.open_requested.emit(r.path, r.analyses[0] if r.analyses else "")
 
     def busy(self) -> bool:
-        return bool(self.workers)
+        return bool(self.workers or self._to_save or self._saving)
 
 
 def classify_stderr_line(line: str, in_py_warning: bool) -> Tuple[bool, bool, bool]:
@@ -557,11 +617,11 @@ def _separator() -> QtWidgets.QFrame:
 
 
 def _status_tone(status: str) -> str:
-    if status in ("done", "analysed"):
+    if status in ("done", "analysed", "saved"):
         return "success"
-    if status == "failed":
+    if status in ("failed", "not saved"):
         return "danger"
-    if status in ("queued", "cancelled"):
+    if status in ("queued", "cancelled", "waiting to save"):
         return "muted"
     return "info"  # starting / a progress message
 

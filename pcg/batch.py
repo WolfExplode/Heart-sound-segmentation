@@ -62,6 +62,7 @@ _TAG_TAIL_RE = re.compile(
 DEFAULT_TAGS = ("🏃", "💦", "⭐", "🌟")  # filename tags the app offers until the user changes them
 _SYMBOL_TAIL_RE = re.compile(r"[^\w()\[\]]+$")
 _OWN_BPM_TAG_RE = re.compile(r"\[\d+,\d+-\d+bpm\]")
+ALREADY_TAGGED = "already tagged"
 _MAX_BASENAME_LEN = 255
 _MAX_FULL_PATH_LEN = 260
 
@@ -122,7 +123,7 @@ def renamed_with_tag(path: os.PathLike | str, tag: str, on: bool) -> Path:
 def rename_with_bpm(path: os.PathLike | str, bpm: Optional[Dict]) -> Tuple[Optional[Path], str]:
     if not bpm:
         return None, "no BPM result"
-    return _rename(Path(path), renamed_with_bpm(path, bpm), "already tagged")
+    return _rename(Path(path), renamed_with_bpm(path, bpm), ALREADY_TAGGED)
 
 
 def rename_with_tag(path: os.PathLike | str, tag: str, on: bool) -> Tuple[Optional[Path], str]:

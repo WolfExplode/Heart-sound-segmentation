@@ -30,7 +30,9 @@ python -m pcg app rec.wav     # open one recording in the workspace
 ```
 
 **Run screen:** drop recordings or folders, pick the channel and number of parallel jobs, then Run.
-Double-click a row to open it. "Write BPM into filenames" adds a `[start,min-maxbpm]` tag.
+Double-click a row to open it. "Write BPM to files" adds a `[start,min-maxbpm]` tag to the
+filename and puts the BPM curve into the file itself, for programs such as [Tandem](https://github.com/WolfExplode/Tandem) to show. The sound, picture and dates
+stay as they are. The curve is JSON in the Synopsis tag (an INFO entry in WAV), which HandBrake keeps if told to keep metadata. A synopsis of your own is never overwritten.
 The tag buttons beside it (🏃 💦 ⭐ 🌟 at first) add that tag to the selected filenames, or remove it if they all
 have it. **+** makes a button for any emoji or text; drag a button to move it, right-click it to delete it. Both kinds of rename take the recording's label file along.
 
@@ -91,6 +93,7 @@ python -m pcg inspect rec.wav --from 120 --to 126 # text dump of a window
 python -m pcg reanalyze-range rec.wav --from 120 --to 126
 python -m pcg separate rec.wav                    # split into S1.wav, S2.wav and rest.wav (everything else)
 python -m pcg rename inputs/                      # tag filenames from existing Analyses
+python -m pcg embed inputs/                       # put the BPM curve into the files themselves
 ```
 
 Add `--source annotation` to `export` for the BPM curve of your corrected labels. The CSV also works
@@ -291,9 +294,10 @@ pcg/
   annotation.py             Canonical Annotation (.annotation.json) & pure span edits
   analysis.py               Library (.analysis.zip) persistence, code_fingerprint (.py + .npz), config codec
   batch.py                  Parallel batch runner & BPM filename tags
-  cli.py                    python -m pcg analyze | query | compare-hrv | reanalyze-range | inspect | export | rename | app
+  cli.py                    python -m pcg analyze | query | compare-hrv | reanalyze-range | inspect | export | rename | embed | app
   clock.py                  hh:mm:ss.xxx time formatting
   context.py                Plain-text window dump for inspection
+  embed.py                  The BPM curve in a recording's own metadata
   export.py                 Non-GUI BPM CSV & text summary export
   hrv_compare.py            HRV of one part of a Recording against another at the same BPM
   query.py                  Heart rate per Recording as JSON or CSV, for agents and scripts

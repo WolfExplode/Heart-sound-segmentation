@@ -8,6 +8,7 @@
     export   RECORDING ...                     BPM CSV / beat-interval CSV / chart / summary
     separate RECORDING                         split into S1, S2 and everything else, as WAV files
     rename   PATHS...                          write each recording's BPM into its filename
+    embed    PATHS...                          put each recording's BPM curve into the file itself
     app      [PATHS...] [--analyze]            open the desktop workspace (default)
 """
 from __future__ import annotations
@@ -20,7 +21,7 @@ import re
 import sys
 from typing import List, Optional, Tuple
 
-from pcg import analysis, annotation, audio, batch, context, export, hrv_compare, query, recording_metadata
+from pcg import analysis, annotation, audio, batch, context, embed, export, hrv_compare, query, recording_metadata
 from pcg.export import summary_text, uncertain_bpm_series, write_bpm_csv, write_rr_csv, write_trend_csv
 from pcg.trend import bpm_peak, bpm_trend
 
@@ -305,13 +306,23 @@ def cmd_rename(args) -> int:
     return 0
 
 
+def cmd_embed(args) -> int:
+    lib = _library(args)
+    failed = 0
+    for p in audio.find_recordings(args.paths):
+        changed, why = embed.embed(p, lib)
+        failed += not changed and why not in embed.HARMLESS
+        print(f"embedded {p.name}" if changed else f"skip     {p.name}: {why}", flush=True)
+    return 1 if failed else 0
+
+
 def cmd_app(args) -> int:
     from pcg.app.main import main as app_main
 
     return app_main(list(args.paths), library=args.library, analyze=args.analyze)
 
 
-COMMANDS = ("analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "separate", "rename", "app")
+COMMANDS = ("analyze", "reanalyze-range", "query", "compare-hrv", "inspect", "export", "separate", "rename", "embed", "app")
 
 
 def _cut_times(text: str) -> Tuple[float, ...]:
@@ -415,6 +426,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("rename", help="write BPM tags into filenames from existing Analyses")
     p.add_argument("paths", nargs="+")
     p.set_defaults(func=cmd_rename)
+
+    p = sub.add_parser("embed", help="put BPM curves into the recordings, for file managers and other programs")
+    p.add_argument("paths", nargs="+")
+    p.set_defaults(func=cmd_embed)
 
     p = sub.add_parser("app", help="open the desktop workspace")
     p.add_argument("paths", nargs="*")
