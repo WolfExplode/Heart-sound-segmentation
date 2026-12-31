@@ -15,6 +15,7 @@ from pcg.engine.beat_timing import refine_beat_times
 from pcg.engine.math_utils import piece_index, spans_cut
 from pcg.engine.metrics import calculate_hrv, reported_bpm, usable_intervals
 from pcg.present.traces import BPM, RR_ALL, RR_USED, UNCERTAIN_BPM
+from pcg.interval_deviation import IntervalDeviation, Typical
 from pcg.trend import PLATEAU, Marks, Peak, TrendSegment, bpm_peak, split_at_peak
 
 BPM_SUMMARY_KEYS = ("avg_bpm", "min_bpm", "max_bpm")  # the rest of an Analysis "hrv" summary is HRV proper
@@ -81,49 +82,36 @@ def hrv_figures(
 
 @dataclass(frozen=True)
 class PlateauHrv:
-    """HRV of a plateau marked by hand. NaN: too short, or too few beats timed well enough."""
+    """HRV of a plateau marked by hand."""
 
     start: float  # seconds
     end: float
     bpm: float
-    rmssd_ms: float
-    sdnn_ms: float
+    deviation: Typical
     from_peak: Optional[float]  # seconds from the highest heart rate to the start; None without a peak or across a cut
 
 
-Curve = Tuple[np.ndarray, np.ndarray]
-
-
 def plateau_hrv(
-    a: analysis.Analysis, marks: Marks, rmssd: Optional[Curve] = None, sdnn: Optional[Curve] = None,
+    a: analysis.Analysis, marks: Marks, deviation: Optional[IntervalDeviation] = None,
     annotation_spans: Optional[an.Spans] = None, cuts: Sequence[float] = (),
 ) -> List[PlateauHrv]:
-    """HRV of each plateau in *marks* from curves of time and ms (see ``hrv_compare.curves``).
+    """Typical RR deviation of the beats inside each plateau in *marks*.
 
-    The curves and *cuts* belong to the Annotation if its spans are given, else to the Analysis. A figure is the
-    median of the 40-beat windows that lie wholly inside the plateau, so what is beside it does not count.
+    *deviation* and *cuts* belong to the Annotation if its spans are given, else to the Analysis.
     """
     plateaus = [m for m in marks if m.trend == PLATEAU]
     if not plateaus:
         return []
     times, bpm = full_bpm_series(a, annotation_spans, cuts)
     peak = bpm_peak(times, bpm, marks, cuts)
-    half_beats = EngineConfig.from_dict(a.params).metrics.hrv_window_size_beats / 2
-
-    def middle(curve: Optional[Curve], start: float, end: float) -> float:
-        if curve is None:
-            return float("nan")
-        inside = curve[1][(curve[0] >= start) & (curve[0] <= end)]
-        known = inside[np.isfinite(inside)]
-        return float(np.median(known)) if len(known) and len(known) >= 0.5 * len(inside) else float("nan")
-
     out = []
     for m in plateaus:
-        rate = middle((times, bpm), m.start, m.end)
-        margin = half_beats * 60.0 / rate  # NaN without BPM: then no window counts
+        inside = bpm[(times >= m.start) & (times <= m.end)]
+        known = inside[np.isfinite(inside)]
+        rate = float(np.median(known)) if len(known) and len(known) >= 0.5 * len(inside) else float("nan")
         reached = peak is not None and peak.reaches(m.start) and peak.reaches(m.end)
-        out.append(PlateauHrv(m.start, m.end, rate, *(middle(c, m.start + margin, m.end - margin) for c in (rmssd, sdnn)),
-                              m.start - peak.time if reached else None))
+        typical = Typical(np.nan, np.nan, np.nan, 0) if deviation is None else deviation.typical(m.start, m.end)
+        out.append(PlateauHrv(m.start, m.end, rate, typical, m.start - peak.time if reached else None))
     return out
 
 

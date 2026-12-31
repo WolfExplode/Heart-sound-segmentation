@@ -11,6 +11,7 @@ from pcg.annotation import Span
 from pcg.app.audio import SOURCE_FILTERED, SOURCE_ORIGINAL, SOURCE_STEMS, Player
 from pcg.app.state import Settings
 from pcg.app.workspace import Workspace
+from pcg.stems import Split
 
 SR = 4000
 UNITY = {"S1": 1.0, "S2": 1.0, "rest": 1.0}
@@ -26,13 +27,14 @@ def render(player, frames):
 def player():
     p = Player()
     p.set_audio(np.full(1000, 1.0, np.float32), 1000)
-    p.set_stems({"S1": np.full(1000, 0.5, np.float32), "S2": np.full(1000, 0.3, np.float32)})
+    p.set_stems(Split({"S1": np.full(1000, 0.5, np.float32), "S2": np.full(1000, 0.3, np.float32)},
+                      {"S1": np.full(1000, 0.1, np.float32), "S2": np.zeros(1000, np.float32)}))
     p.source = SOURCE_STEMS
     return p
 
 
 @pytest.mark.parametrize("gains, heard", [
-    (UNITY, 1.0), ({"S1": 1, "S2": 0, "rest": 0}, 0.5), ({"S1": 0, "S2": 0, "rest": 1}, 0.2),
+    (UNITY, 1.0), ({"S1": 1, "S2": 0, "rest": 0}, 0.5), ({"S1": 0, "S2": 0, "rest": 1}, 0.3),
     ({"S1": 0.5, "S2": 2, "rest": 0}, 0.85), ({"S1": 4, "S2": 1, "rest": 1}, 1.0),
 ])
 def test_playback_mixes_the_stems(player, gains, heard):
@@ -55,7 +57,8 @@ def test_source_switch_skips_what_is_not_ready():
     assert p.toggle_source() == SOURCE_ORIGINAL
     p.set_filtered(np.ones(10, np.float32))
     assert [p.toggle_source() for _ in range(2)] == [SOURCE_FILTERED, SOURCE_ORIGINAL]
-    p.set_stems({"S1": np.zeros(10), "S2": np.zeros(10)})
+    nothing = {"S1": np.zeros(10), "S2": np.zeros(10)}
+    p.set_stems(Split(nothing, nothing))
     assert [p.toggle_source() for _ in range(3)] == [SOURCE_FILTERED, SOURCE_STEMS, SOURCE_ORIGINAL]
     p.set_audio(np.ones(20, np.float32), 1000)
     assert not p.has(SOURCE_STEMS)
@@ -93,14 +96,14 @@ def test_mixer_splits_plays_and_follows_the_labels(ws):
     mixer.button.setChecked(True)
     settle(mixer)
     assert mixer.isVisible() and ws.player.source == SOURCE_STEMS
-    before = ws.player._sounds["S2"]
+    before = ws.player._split.sounds["S2"]
     ws.algo_spans = tuple(s for s in ws.algo_spans if s.kind == "S1")
     mixer.refresh()
     settle(mixer)
-    assert before.any() and not ws.player._sounds["S2"].any()
-    same = ws.player._sounds
+    assert before.any() and not ws.player._split.sounds["S2"].any()
+    same = ws.player._split
     mixer.refresh()
-    assert not mixer._running and ws.player._sounds is same
+    assert not mixer._running and ws.player._split is same
     mixer.button.setChecked(False)
     assert ws.player.source == SOURCE_ORIGINAL
 

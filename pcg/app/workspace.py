@@ -9,7 +9,7 @@ Coordinates four dedicated subsystems:
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 import threading
 from typing import Dict, List, Optional, Tuple
@@ -24,15 +24,15 @@ from pcg import audio as pcg_audio, batch, context, export, hrv_compare, stems
 from pcg.clock import clock_text
 from pcg.engine import EngineConfig
 from pcg.engine.beat_timing import refine_beat_times
+from pcg.engine.metrics import usable_intervals
 from pcg.present import Trace
-from pcg.trend import PLATEAU
+from pcg.interval_deviation import IntervalDeviation, Systole, rr_deviation, systole_deviation
 
 from . import theme
 from .audio import SOURCE_FILTERED, SOURCE_STEMS, Player
 from .chart import DEFAULT_BPM_RANGE, render_bpm_chart
 from .export_dialog import ExportDialog
 from .gain_editor import GainEditor
-from .hrv_overlay import HRV_RMSSD, HRV_SDNN
 from .issues_panel import IssuesPanel
 from .items import PlotAxis, TimeAxis
 from .lane_stack import (
@@ -40,6 +40,8 @@ from .lane_stack import (
     DEFAULT_LANES,
     LANE_ORDER,
     LANE_TITLES,
+    RR_LANE,
+    SYSTOLE_LANE,
     STATES_DEFAULT_HEIGHT,
     LaneStack,
 )
@@ -71,6 +73,7 @@ from .readout import (
 )
 from .recording_panel import RecordingPanel
 from .recovery_editor import RecoveryEditor
+from .deviation_lane import RR_DEVIATION, SYSTOLE_DEVIATION
 from .trend_editor import KEYS as TREND_KEYS, TrendEditor
 from .state import AnalyzeWorker, AnnotationDoc, Settings, downloads_dir, reveal_in_folder
 from .stem_mixer import StemMixer
@@ -140,22 +143,23 @@ def _prompt_range_rerun(parent: QtWidgets.QWidget, a: float, b: float) -> bool:
     return dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted
 
 
-def _calculate_hrv(spans, beats, signal, params, cuts):
-    """HRV figures of an Annotation's *spans*, or none for the *beats* of an Analysis, and the curves drawn over the
-    heart rate."""
-    figures = {}
-    if spans is not None:
-        times, trusted, error = beats = export.annotation_beats(spans, signal, cuts)
-        figures = export.hrv_figures(beats, params, cuts)
+@dataclass(frozen=True)
+class _Deviations:
+    rr: IntervalDeviation
+    systole: Systole
+
+
+def _calculate_deviations(spans, beats, signal, params, cuts) -> _Deviations:
+    """From the labels in *spans*, or with *beats* from an Analysis and its sounds in *spans*."""
+    if beats is None:
+        times, trusted, error = export.annotation_beats(spans, signal, cuts)
     else:
         (times, trusted), error = beats, None
         if signal is not None:
             times, error = refine_beat_times(signal.samples, signal.sample_rate, times, cuts)
-    if error is None:
-        error = np.full(len(times), np.inf)
-    drawn = hrv_compare.curves(
-        hrv_compare.sliding(times, trusted, error, EngineConfig.from_dict(params).metrics, cuts), cuts)
-    return figures, {HRV_RMSSD: drawn["rmssd"], HRV_SDNN: drawn["sdnn"]}
+    usable = usable_intervals(times, EngineConfig.from_dict(params).metrics, trusted, cuts)
+    return _Deviations(rr_deviation(times, usable, error, cuts),
+                       systole_deviation(spans, signal, cuts, beats))
 
 
 def _read_hrv_signal(key: Tuple[str, str]):
@@ -172,7 +176,7 @@ class Workspace(QtWidgets.QWidget):
     analyses_changed = QtCore.Signal()
     _fingerprint_ready = QtCore.Signal(int, str, str)  # open token, fingerprint, error
     _stems_exported = QtCore.Signal(object, bool, str)  # paths, whether to show them, error
-    _label_hrv_ready = QtCore.Signal(object, object, object)  # job, AudioSignal, result of _calculate_hrv
+    _hrv_ready = QtCore.Signal(object, object, object)  # job, AudioSignal, _Deviations or None if it failed
 
     def __init__(self, settings: Settings, library: A.Library, parent=None):
         super().__init__(parent)
@@ -216,11 +220,10 @@ class Workspace(QtWidgets.QWidget):
         self._timer = QtCore.QTimer(self, interval=33, timeout=self._tick)
         self._timer.start()
         self._hrv_audio = (None, None)  # (recording and channel, their AudioSignal)
-        self._label_hrv = (None, {})  # (recording and channel, latest HRV figures from the labels)
-        self._hrv_curves = (None, {})  # (whose beats, the curves drawn over the heart rate)
+        self._deviations = (None, None)  # (whose beats, their latest _Deviations)
         self._hrv_job = None  # the calculation whose result is wanted
         self._hrv_running = False
-        self._label_hrv_ready.connect(self._on_label_hrv)
+        self._hrv_ready.connect(self._on_hrv)
         self._stems_exported.connect(self._on_stems_exported)
         self._issues_timer = QtCore.QTimer(self, singleShot=True, interval=150, timeout=self._refresh_issues)
         self._bpm_held = False
@@ -575,7 +578,7 @@ class Workspace(QtWidgets.QWidget):
         at = vb.mapSceneToView(scene_pos)
         QtWidgets.QToolTip.hideText()
         distance = self.renderer.peak_distance_text(at.x())
-        lines = [f"{at.y():.4g} BPM", distance, self.renderer.hrv.text_at(at.x())]
+        lines = [f"{at.y():.4g} BPM", distance, *(d.text_at(at.x()) for d in self.renderer.deviations.values())]
         self._bpm_readout.show_at(pos, "\n".join(line for line in lines if line))
         return True
 
@@ -682,10 +685,9 @@ class Workspace(QtWidgets.QWidget):
                 self.doc.path = moved
         if self._range_target is not None:
             self._range_target = replace(self._range_target, path=self.path)
-        for name in ("_hrv_audio", "_label_hrv"):  # both are (key, value), with the path first in the key
-            key, value = getattr(self, name)
-            if key and key[0] == before:
-                setattr(self, name, ((self.path, *key[1:]), value))
+        key, signal = self._hrv_audio
+        if key and key[0] == before:
+            self._hrv_audio = ((self.path, *key[1:]), signal)
         self.name_label.setText(Path(self.path).name)
         self._update_annotation_status()
         self._emit_title()
@@ -849,8 +851,8 @@ class Workspace(QtWidgets.QWidget):
             self.renderer.set_peaks_shown(self.analysis, name, shown)
         elif name in (ANN_BPM, ANN_BPM_INSTANT):
             self.renderer.set_ann_bpm_shown(name, shown)
-        elif name in (HRV_RMSSD, HRV_SDNN):
-            self.renderer.hrv.show(name, self.renderer.styles[name], shown)
+        elif name in (RR_DEVIATION, SYSTOLE_DEVIATION):
+            self.renderer.deviations[self.renderer.metas[name].lane].show(self.renderer.styles[name], shown)
         elif name in (BPM_TREND, BPM_PEAK):
             pass  # drawn below, from whichever curve is shown
         else:
@@ -919,8 +921,6 @@ class Workspace(QtWidgets.QWidget):
         self.trace_vis[name] = on
         self.settings.set_trace_visibility(self.trace_vis)
         self._show(name, on)
-        if on and name in (HRV_RMSSD, HRV_SDNN):
-            self._refresh_summary()  # it may not have been calculated
         if name == ORIGINAL_ENVELOPE and not self.lane_stack.is_y_manual("signal"):
             self.lane_stack.auto_y("signal")
 
@@ -1169,6 +1169,8 @@ class Workspace(QtWidgets.QWidget):
             disagreements=self.disagreements,
             recovery_hover_text=recovery_tip,
         )
+        if not text and lane.name in self.renderer.deviations:
+            text = self.renderer.deviations[lane.name].text_at(pt.x(), full=True)
         view = lane.widget
         if text:
             gpos = view.mapToGlobal(view.mapFromScene(scene_pos))
@@ -1407,53 +1409,48 @@ class Workspace(QtWidgets.QWidget):
     def _refresh_summary(self) -> None:
         """HRV comes from the Annotation once it is loaded from a file or edited, else from the Analysis.
 
-        Timing every labelled beat takes seconds, so it runs in the background and the last figures stay until then.
+        Timing every beat takes seconds, so it runs in the background and the last figures stay until then.
         """
-        key = (self.path, self.analysis.channel)
-        source = self._hrv_source()
+        a, source = self.analysis, self._hrv_source()
+        key = (self.path, a.channel)
         if self._labels_count():
-            self._hrv_job = (source, key, self.doc.spans, None, self.analysis.params, self.doc.cuts)
+            job = (source, key, self.doc.spans, None, a.params, self.doc.cuts)
+            same = self._hrv_job is not None and self._hrv_job[2] is job[2] and self._hrv_job == job
+            if not same:
+                self._hrv_job = job
+        elif self._deviations[0] != source:
+            self._hrv_job = (source, key, self.algo_spans, hrv_compare.analysis_beats(a), a.params, a.cuts)
         else:
-            wanted = any(n in self.renderer.metas and self._wanted(n) for n in (HRV_RMSSD, HRV_SDNN)) or any(
-                m.trend == PLATEAU for m in self.recording_panel.trend_marks())
             self._hrv_job = None
-            if wanted and self._hrv_curves[0] != source:
-                a = self.analysis
-                self._hrv_job = (source, key, None, hrv_compare.analysis_beats(a), a.params, a.cuts)
-        self.renderer.hrv.set_curves(self._hrv_curves[1] if self._hrv_curves[0] == source else {})
         self.show_summary()
-        self._start_label_hrv()
+        self._start_hrv()
 
     def _labels_count(self) -> bool:
         """Whether HRV comes from the Annotation: once it is loaded from a file or edited."""
         return self.doc is not None and (self.doc.dirty or not self.doc.draft)
 
     def _hrv_source(self) -> Tuple[str, str, str]:
-        """Whose beats the HRV curves are to be made of."""
+        """Whose beats the deviations are to be made of."""
         return self.fingerprint, self.analysis.channel, "labels" if self._labels_count() else self.analysis.created
 
     def trend_marks_changed(self) -> None:
-        if self._hrv_curves[0] == self._hrv_source():
-            self.show_summary()
-        else:
-            self._refresh_summary()
+        self.show_summary()
 
     def show_summary(self) -> None:
-        """Fill the summary panel with the figures at hand, without timing beats again."""
+        """Draw the deviations and fill the summary panel with the figures at hand, without timing beats again."""
         marks = self.recording_panel.trend_marks()
-        drawn = self._hrv_curves[1] if self._hrv_curves[0] == self._hrv_source() else {}
-        curves = drawn.get(HRV_RMSSD), drawn.get(HRV_SDNN)
-        if not self._labels_count():
-            plateaus = export.plateau_hrv(self.analysis, marks, *curves)
-            self.summary_text.setHtml(summary_html(self.analysis, self.path, plateaus=plateaus))
-            return
-        key = (self.path, self.analysis.channel)
-        hrv = self._label_hrv[1] if self._label_hrv[0] == key else {}
-        plateaus = export.plateau_hrv(self.analysis, marks, *curves, self.doc.spans, self.doc.cuts)
+        found = self._deviations[1] if self._deviations[0] == self._hrv_source() else None
+        rr, systole = (found.rr, found.systole) if found else (None, None)
+        labels = self._labels_count()
+        self.renderer.deviations[RR_LANE].set_data(rr)
+        self.renderer.deviations[SYSTOLE_LANE].set_data(systole and systole.deviation)
+        plateaus = export.plateau_hrv(
+            self.analysis, marks, rr, *((self.doc.spans, self.doc.cuts) if labels else ()))
         self.summary_text.setHtml(summary_html(
-            self.analysis, self.path, hrv, updating=self._hrv_job is not None, plateaus=plateaus))
+            self.analysis, self.path, rr, from_labels=labels, updating=self._hrv_job is not None,
+            plateaus=plateaus, systole=systole))
 
-    def _start_label_hrv(self) -> None:
+    def _start_hrv(self) -> None:
         """Run the wanted calculation, one at a time: edits made meanwhile are covered by the next one."""
         if self._hrv_running or self._hrv_job is None:
             return
@@ -1463,31 +1460,27 @@ class Workspace(QtWidgets.QWidget):
 
         def work() -> None:
             _, key, spans, beats, params, cuts = job
-            signal, hrv = None, ({}, {})
+            signal = found = None
             try:
                 signal = cached[1] if cached[0] == key else _read_hrv_signal(key)
-                hrv = _calculate_hrv(spans, beats, signal, params, cuts)
+                found = _calculate_deviations(spans, beats, signal, params, cuts)
             except Exception:
                 logging.warning("Could not calculate HRV of %s", key[0], exc_info=True)
             try:
-                self._label_hrv_ready.emit(job, signal, hrv)
+                self._hrv_ready.emit(job, signal, found)
             except RuntimeError:  # the window was closed meanwhile
                 pass
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_label_hrv(self, job, signal, hrv) -> None:
+    def _on_hrv(self, job, signal, found) -> None:
         self._hrv_running = False
         if job is not self._hrv_job:
-            self._start_label_hrv()
+            self._start_hrv()
             return
         self._hrv_job = None
-        source, key, spans = job[:3]
-        self._hrv_audio = (key, signal)
-        if spans is not None:
-            self._label_hrv = (key, hrv[0])
-        self._hrv_curves = (source, hrv[1])
-        self.renderer.hrv.set_curves(hrv[1])
+        self._hrv_audio = (job[1], signal)
+        self._deviations = (job[0], found)
         self.show_summary()
 
     def _jump_to_issue(self, a: float, b: float, message: str) -> None:

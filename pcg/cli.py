@@ -262,7 +262,7 @@ def cmd_export(args) -> int:
 
 
 def cmd_separate(args) -> int:
-    """Write one WAV per stem. All three share the recording's scale, so played together they are the recording."""
+    """Write one WAV per stem, all at the recording's own loudness."""
     from pcg import stems
 
     path = Path(args.recording)

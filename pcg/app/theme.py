@@ -95,10 +95,10 @@ EXTRA_STAGE_COLORS = ("#d98bb5", "#8fb3e0", "#d4cf7a")
 
 # Semantic roles (set by the engine on a Trace) override the stage colour.
 ROLE_ANNOTATION = "annotation"  # workspace-only: series rebuilt from the Annotation
-ROLE_RMSSD, ROLE_SDNN = "rmssd", "sdnn"  # drawn over the heart rate
+ROLE_RR_DEVIATION, ROLE_SYSTOLE_DEVIATION = "rr_deviation", "s1_s2_deviation"  # workspace-only: from the beats
 ROLE_COLORS = {
-    ROLE_RMSSD: "#ff8fb0",
-    ROLE_SDNN: "#6ecbff",
+    ROLE_RR_DEVIATION: "#6ecbff",
+    ROLE_SYSTOLE_DEVIATION: "#ff8fb0",
     tr.ROLE_ENVELOPE: ENVELOPE,
     tr.ROLE_S1: S1,
     tr.ROLE_S2: S2,

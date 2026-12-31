@@ -14,11 +14,13 @@ from pcg import annotation as an
 from pcg import recording_metadata
 from pcg.analysis import Library
 from pcg.app import theme
-from pcg.app.hrv_overlay import HRV_RMSSD, HRV_SDNN
+from pcg.app.lane_stack import RR_LANE
 from pcg.app.plot_renderer import BPM_TREND, PSEUDO_TRACES
+from pcg.app.deviation_lane import RR_DEVIATION
 from pcg.app.state import AnnotationDoc, Settings
 from pcg.app.workspace import Workspace
 from pcg.present import Trace
+from pcg.interval_deviation import rr_deviation
 from pcg.trend import FALLING, LEVEL, PLATEAU, RISING
 
 KEY, LEFT = QtCore.Qt.Key, QtCore.Qt.MouseButton.LeftButton
@@ -152,26 +154,34 @@ def test_marking_turns_the_shading_on_and_unreadable_details_are_kept(workspace)
     assert path.read_bytes() == before and "not saved" in ws.status.text()
 
 
-def test_hrv_is_drawn_over_the_heart_rate_on_its_own_scale(workspace):
-    ws, lane = workspace, workspace.lanes["bpm"]
-    metas = [m for m in PSEUDO_TRACES if m.name in (HRV_SDNN, HRV_RMSSD)]
-    styles = theme.assign_styles(metas)
-    t = np.arange(10.0, 690.0, 5.0)
-    ws.renderer.hrv.set_curves({HRV_SDNN: (t, np.full(len(t), 10.0)), HRV_RMSSD: (t, np.full(len(t), np.nan))})
-    assert HRV_SDNN not in lane.items
-    for m in metas:
-        ws.renderer.hrv.show(m.name, styles[m.name], True)
-    assert HRV_SDNN in lane.items and HRV_RMSSD not in lane.items  # nothing to draw
-    assert ws.renderer.hrv.text_at(300) == "SDNN 10.0 ms"
-
-    def height():
-        low, high = lane.plot.getViewBox().viewRange()[1]
-        return (lane.items[HRV_SDNN].getOriginalDataset()[1][0] - low) / (high - low)
-
-    before = height()
-    lane.plot.setYRange(60, 200, padding=0)
-    assert 0 < before < 1 and height() == pytest.approx(before)  # follows the graph, whatever BPM it shows
-    drag(ws, KEY.Key_Right, 600, 690)  # the scale at the edge does not catch the mouse
-    assert len(marks(ws)) == 1
-    ws.renderer.hrv.clear()
-    assert HRV_SDNN not in lane.items and not ws.renderer.hrv.text_at(300)
+def test_rr_deviation_has_its_own_lane_around_zero(workspace):
+    ws, lane = workspace, workspace.lanes[RR_LANE]
+    meta, = (m for m in PSEUDO_TRACES if m.name == RR_DEVIATION)
+    style = theme.assign_styles([meta])[RR_DEVIATION]
+    rr = np.full(800, 0.8)
+    rr[400] = 0.852
+    usable = np.ones(800, dtype=bool)
+    usable[500] = False
+    times = np.r_[0.0, np.cumsum(rr)]
+    data = rr_deviation(times, usable)
+    drawn = ws.renderer.deviations[RR_LANE]
+    drawn.set_data(data)
+    assert RR_DEVIATION not in lane.items
+    ws.lane_stack.set_visible(RR_LANE, False)
+    drawn.show(style, True)
+    assert RR_DEVIATION not in lane.items
+    ws.lane_stack.set_visible(RR_LANE, True)
+    drawn.show(style, True)
+    x, y = lane.items[RR_DEVIATION].getOriginalDataset()
+    assert np.isfinite(y).all() and times[501] not in x  # nothing where a beat is in doubt
+    assert y[np.searchsorted(x, times[401] - 0.01)] == pytest.approx(52)
+    lane.plot.getViewBox().updateAutoRange()
+    low, high = lane.plot.getViewBox().viewRange()[1]
+    assert low == pytest.approx(-high) and high >= 20
+    assert drawn.text_at(times[401]) == "RR +52 ms (+6.5%)"
+    assert drawn.text_at(times[401], full=True).endswith("852 ms, expected 800 ms")
+    drawn.show(style, False)
+    assert not lane.items and not drawn.text_at(times[401])
+    drawn.show(style, True)
+    drawn.clear()
+    assert not lane.items

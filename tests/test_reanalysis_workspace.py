@@ -385,26 +385,28 @@ def test_label_edits_do_not_wait_for_hrv(workspace, monkeypatch):
     ws = workspace
     ws.analysis = SimpleNamespace(channel="mixed", params={}, defects=())
     monkeypatch.setattr(module, "_read_hrv_signal", lambda key: None)
-    monkeypatch.setattr(module, "summary_html", lambda a, path, hrv=None, updating=False, plateaus=(): f"{hrv} {updating}")
+    monkeypatch.setattr(module, "summary_html", lambda a, path, hrv=None, from_labels=False, updating=False, plateaus=(), **_: f"{hrv} {updating}")
     release, timed = threading.Event(), []
 
     def slow_hrv(spans, beats, signal, params, cuts):
         assert threading.current_thread() is not threading.main_thread()
         release.wait(10)
         timed.append(len(spans))
-        return {"beats": len(spans)}, {}
+        return SimpleNamespace(rr=len(spans), systole=None)
 
-    monkeypatch.setattr(module, "_calculate_hrv", slow_hrv)
+    monkeypatch.setattr(module, "_calculate_deviations", slow_hrv)
+    for drawn in ws.renderer.deviations.values():
+        monkeypatch.setattr(drawn, "set_data", lambda data: None)
     n = len(ws.doc.spans)
     ws.doc.ann = ws.doc.ann.with_spans(ws.doc.spans[:-1])
     ws._refresh_summary()
     ws.doc.ann = ws.doc.ann.with_spans(ws.doc.spans[:-1])
     ws._refresh_summary()
-    assert not timed and ws.summary_text.toPlainText() == "{} True"
+    assert not timed and ws.summary_text.toPlainText() == "None True"
     release.set()
     assert _wait_until(lambda: not ws._hrv_running)
     assert timed == [n - 1, n - 2]  # one at a time, and only the latest labels are shown
-    assert ws.summary_text.toPlainText() == f"{{'beats': {n - 2}}} False"
+    assert ws.summary_text.toPlainText() == f"{n - 2} False"
 
     release.clear()
     ws._refresh_summary()

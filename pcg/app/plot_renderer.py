@@ -12,16 +12,16 @@ from pcg import analysis as A
 from pcg import annotation as an
 from pcg.clock import clock_text
 from pcg.export import reported_bpm_series
-from pcg.present import KIND_LINE, KIND_POINTS, KIND_SPANS, ROLE_ENVELOPE, ROLE_NOISE, ROLE_S1, ROLE_S2, Trace
+from pcg.present import KIND_LINE, KIND_POINTS, KIND_SPANS, LANE_HRV, ROLE_ENVELOPE, ROLE_NOISE, ROLE_S1, ROLE_S2, Trace
 from pcg.trend import Marks, Peak, bpm_peak, bpm_trend
 
 from . import theme
-from .hrv_overlay import HRV_RMSSD, HRV_SDNN, HrvOverlay
 from .items import BandsItem, EnvelopeItem, SpanRow, SpanRowsItem, palette_row
-from .lane_stack import LaneStack
+from .lane_stack import RR_LANE, SYSTOLE_LANE, LaneStack
 from .lanes import Lane, whole_data_bounds
 from .media_loader import ORIGINAL_ENVELOPE
 from .readout import PEAKS_NOISE, PEAKS_S1, PEAKS_S2, ROW_ALG, ROW_ANN, ROW_BEFORE, ROW_DEF, ROW_DIS
+from .deviation_lane import RR_DEVIATION, SYSTOLE_DEVIATION, DeviationLane
 from .state import Settings
 from .theme import TraceMeta, qcolor
 from .widgets import LegendEntry
@@ -41,8 +41,8 @@ PSEUDO_TRACES = (
     TraceMeta(ANN_BPM_INSTANT, "bpm", KIND_POINTS, theme.ANNOTATION_GROUP, theme.ROLE_ANNOTATION),
     TraceMeta(BPM_TREND, "bpm", KIND_SPANS, theme.DISPLAY, visible=True),
     TraceMeta(BPM_PEAK, "bpm", KIND_LINE, theme.DISPLAY),
-    TraceMeta(HRV_SDNN, "bpm", KIND_LINE, theme.DISPLAY, theme.ROLE_SDNN, visible=True),
-    TraceMeta(HRV_RMSSD, "bpm", KIND_LINE, theme.DISPLAY, theme.ROLE_RMSSD, visible=True),
+    TraceMeta(RR_DEVIATION, RR_LANE, KIND_POINTS, theme.DISPLAY, theme.ROLE_RR_DEVIATION, visible=True),
+    TraceMeta(SYSTOLE_DEVIATION, SYSTOLE_LANE, KIND_POINTS, theme.DISPLAY, theme.ROLE_SYSTOLE_DEVIATION, visible=True),
 )
 
 
@@ -58,7 +58,10 @@ class PlotRenderer:
     def __init__(self, stack: LaneStack, settings: Settings):
         self.stack = stack
         self.settings = settings
-        self.hrv = HrvOverlay(stack.lanes["bpm"])
+        self.deviations = {  # by lane
+            RR_LANE: DeviationLane(stack, RR_LANE, RR_DEVIATION, "RR", 20.0),
+            SYSTOLE_LANE: DeviationLane(stack, SYSTOLE_LANE, SYSTOLE_DEVIATION, "S1-S2", 10.0),
+        }
         self.trace_vis: Dict[str, bool] = settings.trace_visibility()
         self.stages_on: Dict[str, bool] = settings.stages()
         self.metas: Dict[str, TraceMeta] = {}
@@ -87,7 +90,8 @@ class PlotRenderer:
 
     def clear_plots(self, overview_curve: pg.PlotDataItem) -> None:
         self.ann_bpm = self.peak = None
-        self.hrv.clear()
+        for drawn in self.deviations.values():
+            drawn.clear()
         self._clear_cuts()
         for lane in self.stack.lanes.values():
             for item in lane.items.values():
@@ -98,14 +102,16 @@ class PlotRenderer:
 
     def build_catalog(self, analysis: A.Analysis) -> None:
         self.peak_kinds = analysis.peaks.kind()
-        metas = [TraceMeta.of(t) for t in analysis.traces]
+        # Saved SDNN, RMSSDc and LF/HF curves are not offered: the app shows HRV as RR deviation.
+        traces = [t for t in analysis.traces if t.lane != LANE_HRV]
+        metas = [TraceMeta.of(t) for t in traces]
         pseudo = {m.lane: [] for m in PSEUDO_TRACES}
         for m in PSEUDO_TRACES:
             pseudo[m.lane].append(m)
         ordered = [m for lane in pseudo.values() for m in lane] + metas
         self.metas = {m.name: m for m in ordered}
         self.styles = theme.assign_styles(ordered)
-        for t in analysis.traces:
+        for t in traces:
             if t.lane not in self.stack.lanes:
                 self.stack.ensure_lane(t.lane)
 

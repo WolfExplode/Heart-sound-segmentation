@@ -10,6 +10,7 @@ import pytest
 
 from pcg import export
 from pcg.present import Trace
+from pcg.interval_deviation import IntervalDeviation
 from pcg.trend import FALLING, LEVEL, PLATEAU, RISING, TrendMark, bpm_peak, bpm_trend, paint
 
 # Rest, climb to 170, hold, fall back to 110, rest.
@@ -78,23 +79,24 @@ def test_marks_override_the_automatic_trend():
 
 
 def test_plateau_hrv_uses_only_the_beats_inside_each_plateau():
-    # RMSSD is 30 before the workout's fall ends at 660 s and 10 just after it, then recovers to 20.
-    t = np.arange(0.0, 900.0, 3.0)
-    rmssd = np.select([t < 660, t < 760], [30.0, 10.0], 20.0)
+    # Beats alternate 30 ms around the expected interval until 660 s, 10 ms until 760 s, then 20 ms.
+    end = np.arange(0.5, 900.0, 0.5)
+    size = np.select([end <= 660, end < 760], [30.0, 10.0], 20.0)
+    n = len(end)
+    deviation = IntervalDeviation(end - 0.5, end, 500 + size * (-1.0) ** np.arange(n), np.full(n, 500.0), np.full(n, 2.0),
+                            np.ones(n, dtype=bool))
     bpm = {"y": WORKOUT}
     a = SimpleNamespace(trace=lambda name: Trace(name, "Result", "bpm", "line", T, bpm["y"]) if name == "BPM" else None,
                         params={}, cuts=())
     marks = (TrendMark(0, 100, RISING), TrendMark(660, 750, PLATEAU), TrendMark(780, 890, PLATEAU))
-    first, second = export.plateau_hrv(a, marks, (t, rmssd), (t, 2 * rmssd))
+    first, second = export.plateau_hrv(a, marks, deviation)
     assert (first.bpm, second.bpm) == pytest.approx((110, 110), abs=1)
-    assert (first.rmssd_ms, second.rmssd_ms, first.sdnn_ms, second.sdnn_ms) == (10, 20, 20, 40)
+    assert (first.deviation.ms, second.deviation.ms, first.deviation.pct) == pytest.approx((10, 20, 2))
     assert second.from_peak - first.from_peak == 120 and first.from_peak > 0
 
-    noisy = np.where((t > 670) & (t < 730), np.nan, rmssd)  # too few well-timed beats
-    plateaus = (TrendMark(660, 750, PLATEAU), TrendMark(800, 815, PLATEAU))
-    first, short = export.plateau_hrv(a, plateaus, (t, noisy), (t, rmssd))
-    assert np.isnan([first.rmssd_ms, short.rmssd_ms, short.sdnn_ms]).all() and first.sdnn_ms == 10
-    assert np.isnan(export.plateau_hrv(a, plateaus)[0].sdnn_ms)  # not calculated yet
+    short, = export.plateau_hrv(a, (TrendMark(800, 805, PLATEAU),), deviation)
+    assert np.isnan(short.deviation.ms)
+    assert np.isnan(export.plateau_hrv(a, marks)[0].deviation.ms)  # not calculated yet
 
     bpm["y"] = np.full(len(T), 100.0)
     steady, = export.plateau_hrv(a, (TrendMark(100, 300, PLATEAU),))

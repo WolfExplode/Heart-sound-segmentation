@@ -59,8 +59,6 @@ def test_a_steady_change_of_heart_rate_is_not_variability():
         assert falling == pytest.approx(still, rel=0.03)
     mistimed = hc.sliding(times, np.ones(n, dtype=bool), np.full(n + 1, np.inf), CFG)
     assert np.isnan(mistimed["rmssd"].value).all() and np.isfinite(mistimed["sdnn"].value).all()
-    t, y = hc.curves(mistimed, [100.0])["sdnn"]
-    assert np.all(np.diff(t) >= 0) and np.isnan(y[t == 100.0]).any()
 
 
 def test_pairs():

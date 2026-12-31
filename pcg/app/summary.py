@@ -2,32 +2,32 @@
 from datetime import datetime
 from html import escape
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from pcg.analysis import Analysis
 from pcg.clock import clock_text
-from pcg.export import BPM_SUMMARY_KEYS, PlateauHrv
+from pcg.export import PlateauHrv
+from pcg.interval_deviation import IntervalDeviation, Systole, Typical
 
 from . import theme
 
-HRV_LABELS = {
-    "avg_bpm": "Mean BPM", "min_bpm": "Min BPM", "max_bpm": "Max BPM", "avg_rmssdc": "RMSSDc",
-    "mean_rr_ms": "Mean interval (ms)", "sdnn_ms": "SDNN (ms)", "rmssd_ms": "RMSSD (ms)", "pnn50_pct": "pNN50 (%)",
-    "avg_sdnn": "SDNN, 40 beats", "avg_lf_power": "LF power", "avg_hf_power": "HF power", "avg_lf_hf_ratio": "LF/HF",
-    "valid_interval_pct": "Clean beat intervals (%)", "timed_interval_pct": "Timed well enough for RMSSD (%)",
-    "global_vlf_power": "VLF power (5 min)", "global_lf_power": "LF power (5 min)",
-    "global_hf_power": "HF power (5 min)", "global_total_power": "Total power (5 min)",
-    "global_lf_hf_ratio": "LF/HF (5 min)",
-}
 RUN_SETTING_LABELS = {"analysis_start_sec": "Skipped start (s)"}
 
 
+def _trust(agreement: Optional[float]) -> str:
+    if agreement is None:
+        return "Unknown: too few beats to check"
+    level = "Yes" if agreement >= 0.6 else "Partly" if agreement >= 0.3 else "No, mostly timing error"
+    return f"{level} (agreement {max(agreement, 0.0):.2f} of 1)"
+
+
 def summary_html(
-    a: Analysis, path: str, annotation_hrv: Optional[Dict[str, float]] = None, *, updating: bool = False,
-    plateaus: Sequence[PlateauHrv] = (),
+    a: Analysis, path: str, deviation: Optional[IntervalDeviation] = None, *, from_labels: bool = False,
+    updating: bool = False, plateaus: Sequence[PlateauHrv] = (),
+    systole: Optional[Systole] = None,
 ) -> str:
-    """The panel's HTML. With *annotation_hrv*, the HRV figures are those from the Annotation, which may still be
-    *updating* after an edit. *plateaus* are listed below them."""
+    """The panel's HTML. HRV is given as RR *deviation*, *from_labels* or from the Analysis, and may still be
+    *updating*. *plateaus* are listed below it. *systole* is about the S1-S2 intervals."""
     bpm = (a.summary or {}).get("bpm") or {}
     gate = (a.summary or {}).get("gate") or {}
     hrv = (a.summary or {}).get("hrv") or {}
@@ -46,6 +46,12 @@ def summary_html(
         return (f"<p style='color:{theme.TEXT_3}; margin:16px 0 4px 4px'>{title}</p>"
                 f"<table cellspacing='0' cellpadding='0'>{body}</table>")
 
+    def size(t: Typical) -> str:
+        return f"{t.ms:.1f} ms ({t.pct:.1f}%)" if t.ms == t.ms else "—"
+
+    def noise(t: Typical) -> str:
+        return f"{t.noise_ms:.1f} ms" if t.noise_ms == t.noise_ms else "—"
+
     def plateau_section() -> str:
         if not plateaus:
             return ""
@@ -57,14 +63,14 @@ def summary_html(
         def row(cells: Sequence[str], style: str) -> str:
             return "<tr>" + "".join(f"<td style='{style} padding:2px 12px 2px 4px'>{c}</td>" for c in cells) + "</tr>"
 
-        body = row(("Time", "BPM", "RMSSD", "SDNN", "From peak"), f"color:{theme.TEXT_2};")
+        body = row(("Time", "BPM", "RR deviation", "Noise", "From peak"), f"color:{theme.TEXT_2};")
         for p in plateaus:
             peak = "—" if p.from_peak is None else f"{'+' if p.from_peak >= 0 else '−'}{clock(abs(p.from_peak))}"
-            figures = [f"{v:.{d}f}" if v == v else "—" for v, d in ((p.bpm, 0), (p.rmssd_ms, 1), (p.sdnn_ms, 1))]
+            figures = [f"{p.bpm:.0f}" if p.bpm == p.bpm else "—", size(p.deviation), noise(p.deviation)]
             body += row([f"{clock(p.start)}–{clock(p.end)}", *figures, peak], f"{mono} color:{theme.TEXT};")
-        note = "RMSSD and SDNN in ms, over 40 beats at a time, without the heart rate's own trend. Compare plateaus at the same BPM."
-        if any(p.rmssd_ms != p.rmssd_ms for p in plateaus):
-            note += " — means too short, or too few beats timed well enough."
+        note = "Noise is what errors in timing the sounds would give on their own. Compare plateaus at the same BPM."
+        if any(p.deviation.ms != p.deviation.ms for p in plateaus):
+            note += " — means too few clean beats."
         return (f"<p style='color:{theme.TEXT_3}; margin:16px 0 4px 4px'>HRV of your plateaus</p>"
                 f"<table cellspacing='0' cellpadding='0'>{body}</table>"
                 f"<p style='color:{theme.TEXT_3}; margin:4px 0 0 4px'>{note}</p>")
@@ -75,10 +81,29 @@ def summary_html(
         card("Range", f"{bpm['min_bpm']:.0f}–{bpm['max_bpm']:.0f}" if bpm else "—"),
         card("Defects", str(len(a.defects)), theme.TONES["issue"][0] if a.defects else theme.TEXT),
     )) + "</tr></table>"
-    shown = hrv if annotation_hrv is None else annotation_hrv
-    hrv_rows = [(HRV_LABELS.get(k, k.replace("_", " ").capitalize()), f"{v:.4g}", True)
-                for k, v in shown.items() if k not in BPM_SUMMARY_KEYS]
-    hrv_title = "HRV" if annotation_hrv is None else f"HRV (from your labels{', updating…' if updating else ''})"
+    hrv_rows = []
+    if deviation is not None and not len(deviation.usable) and not from_labels:
+        hrv_rows = [("Typical RR deviation", "No beat intervals saved. Analyze the recording again.", False)]
+    elif deviation is not None:
+        typical, usable = deviation.typical(), deviation.usable
+        hrv_rows = [("Typical RR deviation", size(typical), True), ("From timing noise alone", noise(typical), True)]
+        if usable.any():
+            hrv_rows.append(("Mean interval", f"{deviation.interval_ms[usable].mean():.0f} ms", True))
+        if len(usable):
+            hrv_rows.append(("Clean beat intervals", f"{100.0 * usable.mean():.0f}%", True))
+    notes = ["from your labels"] * from_labels + ["updating…"] * updating
+    hrv_title = "HRV" + (f" ({', '.join(notes)})" if notes else "")
+    systole_rows = []
+    if systole is not None:
+        timed = systole.deviation.usable
+        ms, pct = systole.deviation.offset()
+        systole_rows = [("Against the formula", f"{ms:+.0f} ms ({pct:+.1f}%)" if ms == ms else "—", True),
+                        ("Typical beat-to-beat deviation", size(systole.beat_to_beat), True),
+                        ("Can beat-to-beat be trusted?", _trust(systole.agreement), False)]
+        if timed.any():
+            systole_rows.append(("Mean S1-S2 interval", f"{systole.deviation.interval_ms[timed].mean():.0f} ms", True))
+        if len(timed):
+            systole_rows.append(("S1-S2 intervals timed", f"{100.0 * timed.mean():.0f}%", True))
     gate_text = "Failed: " + "; ".join(gate.get("reasons") or []) if gate.get("failed") else "Passed"
     run_rows = [
         ("Algorithm", a.algorithm_used, False),
@@ -104,4 +129,6 @@ def summary_html(
         ("Fingerprint", a.fingerprint[:16], True),
     ]
     return (f"<body style='color:{theme.TEXT}'>{cards}"
-            + section(hrv_title, hrv_rows) + plateau_section() + section("Run", run_rows) + section("File", file_rows) + "</body>")
+            + section(hrv_title, hrv_rows) + plateau_section()
+            + (section("S1-S2 interval", systole_rows) if systole_rows else "")
+            + section("Run", run_rows) + section("File", file_rows) + "</body>")

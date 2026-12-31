@@ -74,6 +74,16 @@ def test_files_hold_the_chosen_stems_and_range(recording, tmp_path):
     assert not list(tmp_path.glob("*.part"))
 
 
+def test_a_mix_is_filled_only_where_a_sound_is_left_out(recording, tmp_path):
+    x = sf.read(recording)[0]
+    parts = stems.split(x, SR, SPANS)
+    files = {tmp_path / "all.wav": stems.STEMS, tmp_path / "no_s2.wav": ("S1", "rest")}
+    stems.write_wavs(recording, "mixed", SPANS, (), files)
+    np.testing.assert_allclose(sf.read(tmp_path / "all.wav")[0], x, atol=1e-6)
+    np.testing.assert_allclose(
+        sf.read(tmp_path / "no_s2.wav")[0], x - parts.sounds["S2"] + parts.filling["S2"], atol=1e-6)
+
+
 @pytest.mark.parametrize("name, spans, start", [("rec.wav", SPANS, 0), ("a.wav", (), 0), ("a.wav", SPANS, 99)])
 def test_bad_requests_write_nothing(recording, tmp_path, name, spans, start):
     before = recording.read_bytes()

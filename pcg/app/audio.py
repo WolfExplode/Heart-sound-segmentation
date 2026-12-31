@@ -15,7 +15,7 @@ from scipy.ndimage import uniform_filter1d
 from scipy.signal import hilbert, resample_poly
 
 from pcg import audio as pcg_audio
-from pcg.stems import REST, S1, S2, STEMS
+from pcg.stems import STEMS, Split, mix
 from .gain import GainEdit, gain_envelope
 
 PLAYBACK_RATE_MAX = 16000
@@ -106,7 +106,7 @@ class Player:
         self._gain_edits: tuple[GainEdit, ...] = ()
         self._gain_enabled = True
         self._rendered_gain = None
-        self._sounds: Dict[str, np.ndarray] = {}  # the S1 and S2 stems; the rest is what they leave of the original
+        self._split: Optional[Split] = None
         self._stem_gains = dict.fromkeys(STEMS, 1.0)
         self._rendered_stem_gains = self._stem_gains
 
@@ -116,7 +116,7 @@ class Player:
         peak = float(np.max(np.abs(original))) if original.size else 0.0
         with self._lock:
             self._sources = {SOURCE_ORIGINAL: original / peak if peak > 0 else original}
-            self._sounds = {}
+            self._split = None
             self.sample_rate = int(sample_rate)
             self._pos = 0
             self.source = SOURCE_ORIGINAL
@@ -127,13 +127,13 @@ class Player:
         with self._lock:
             self._sources[SOURCE_FILTERED] = filtered
 
-    def set_stems(self, sounds: Dict[str, np.ndarray]) -> None:
-        """The S1 and S2 stems of ``samples()``, each as long as it."""
+    def set_stems(self, split: Split) -> None:
+        """The stems of ``samples()``, as long as it."""
         length = len(self._sources[SOURCE_ORIGINAL])
-        if any(len(sounds[k]) != length for k in (S1, S2)):
+        if any(len(y) != length for part in (split.sounds, split.filling) for y in part.values()):
             raise ValueError("Stems must be as long as the recording")
         with self._lock:
-            self._sounds = {k: sounds[k] for k in (S1, S2)}
+            self._split = split
 
     def set_stem_gains(self, gains: Dict[str, float]) -> None:
         with self._lock:
@@ -144,19 +144,17 @@ class Player:
         ramp = np.clip((written + np.arange(n)) / max(1, self.sample_rate * 0.005), 0, 1)
         gain = {k: before[k] + (g - before[k]) * ramp for k, g in self._stem_gains.items()}
         part = slice(start, start + n)
-        out = self._sources[SOURCE_ORIGINAL][part] * gain[REST]
-        for k, sound in self._sounds.items():
-            out = out + sound[part] * (gain[k] - gain[REST])
-        return np.clip(out, -1, 1)
+        sounds, filling = ({k: y[part] for k, y in p.items()} for p in (self._split.sounds, self._split.filling))
+        return np.clip(mix(self._sources[SOURCE_ORIGINAL][part], sounds, filling, gain), -1, 1)
 
     def has(self, source: str) -> bool:
-        return bool(self._sounds) if source == SOURCE_STEMS else source in self._sources
+        return self._split is not None if source == SOURCE_STEMS else source in self._sources
 
     def clear(self) -> None:
         self.stop()
         with self._lock:
             self._sources = {}
-            self._sounds = {}
+            self._split = None
             self.source = SOURCE_ORIGINAL
             self.sample_rate = 0
             self._loop = None

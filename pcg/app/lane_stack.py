@@ -15,13 +15,16 @@ from .theme import qcolor
 from .widgets import LaneLegend
 
 STATES_DEFAULT_HEIGHT = 130  # px, until the user drags a handle; the other lanes share the rest
-LANE_ORDER = ["states", "signal", "bpm", "intervals", "scores", "hrv", "contractility", "spectrogram"]
+RR_LANE, SYSTOLE_LANE = "rr_deviation", "s1_s2_deviation"
+LANE_ORDER = ["states", "signal", "bpm", RR_LANE, SYSTOLE_LANE, "intervals", "scores", "contractility",
+              "spectrogram"]
 LANE_TITLES = {  # lane -> (title, unit)
     "states": ("States", ""), "signal": ("Signal", ""), "bpm": ("Heart rate", "BPM"),
-    "intervals": ("Intervals", "s"), "scores": ("Classifier scores", "%"), "hrv": ("HRV", ""),
+    "intervals": ("Intervals", "s"), "scores": ("Classifier scores", "%"), RR_LANE: ("RR deviation", "ms"),
+    SYSTOLE_LANE: ("S1-S2 deviation", "ms"),
     "contractility": ("Contractility", ""), "spectrogram": ("Spectrogram", "Hz"),
 }
-DEFAULT_LANES = {"states", "signal", "bpm"}
+DEFAULT_LANES = {"states", "signal", "bpm", RR_LANE, SYSTOLE_LANE}
 AXIS_WIDTH = 64  # px; equal on every lane so the plots line up
 
 

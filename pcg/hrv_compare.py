@@ -159,16 +159,6 @@ def pairs(segments: Sequence[TrendSegment]) -> Iterator[Tuple[str, TrendSegment,
         yield ACROSS_EFFORT if effort else EARLY_LATE, a, b
 
 
-def curves(windows: Dict[str, _Windows], cuts: Sequence[float] = ()) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
-    """Each measure against time, at the middle of its windows, with a NaN at each cut."""
-    out = {}
-    for name, w in windows.items():
-        t = np.r_[0.5 * (w.start + w.end), cuts]
-        order = np.argsort(t)
-        out[name] = t[order], np.r_[w.value, np.full(len(cuts), np.nan)][order]
-    return out
-
-
 def analysis_beats(a: analysis.Analysis) -> Tuple[np.ndarray, np.ndarray]:
     """S1 times of an Analysis and which intervals between them its HRV counted."""
     every, used = a.trace(RR_ALL), a.trace(RR_USED)

@@ -59,8 +59,9 @@ Help → Keys lists the rest.
 - **Re-label selection** analyzes the selection with 15 seconds of context on each side and replaces
   only the labels inside it. It is one undo step and is saved only with Ctrl+S.
 - **Stems** splits the audio into S1, S2 and everything else, each with mute, solo and volume. It goes by the labels on
-  screen and splits again when you correct them. Noise at the same time and pitch as a heart sound cannot be fully
-  separated, and a murmur or extra sound counts as everything else. To save them, choose Split audio in Export
+  screen and splits again when you correct them. The hole each heart sound leaves in everything else is filled with noise
+  like that around it, so what you hear there during a beat is mostly made up. A murmur, a third or fourth heart sound or
+  any other sound between S1 and S2 stays in everything else, and can still give away the rhythm. To save them, choose Split audio in Export
   (Ctrl+Shift+E) and tick the sounds you want, mixed into one WAV or one file each. The volumes set here are not applied.
 - **Recovery starts** (the descending-curve button) measure heart-rate recovery from a marker to
   30 seconds and 1, 2, 3, 5, 10, 15, 20 and 30 minutes. Lines stop at missing data, at the next marker, or when BPM
@@ -180,14 +181,20 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
   it replaces the automatic shading there, is drawn stronger and is saved at once with the recording's details, not in
   the Annotation. Ctrl+Z takes it back.
 - **Plateaus** are stretches where the heart rate levels out. They are only ever marked by hand, with → and a drag, and
-  are shaded green. The summary panel lists the BPM, RMSSD, SDNN and time from the peak of each, for example to compare
-  100 BPM right after a recovery with 100 BPM later on. The figures are the median of the 40-beat windows that lie
-  inside the plateau, so it needs more than 40 beats. Two plateaus that touch become one; leave a gap to compare them.
-- **HRV over the heart rate:** SDNN (blue) and RMSSD (pink) are drawn on the heart-rate graph, in ms on the scale at its
-  right edge. Click them in the legend to hide them; hold the right mouse button to read their values. Each point covers
-  40 beats, and what the heart rate's own rise or fall adds is taken out. They come from your labels once those are saved
-  or edited, else from the Analysis. RMSSD has gaps wherever noise hides the exact timing, which in exercise is often
-  most of the recording. SDNN copes with much more noise, but one skipped or mislabelled beat can make it jump.
+  are shaded green. The summary panel lists the BPM, typical RR deviation and time from the peak of each, for example to
+  compare 100 BPM right after a recovery with 100 BPM later on. A plateau needs at least 20 clean beats. Two plateaus that
+  touch become one; leave a gap to compare them.
+- **RR deviation** is how the app shows HRV: how much longer or shorter each beat interval is than expected at the heart
+  rate around it. It has its own lane, in ms, with longer above zero and shorter below. Point at a beat to read its
+  interval, the expected one and the difference in percent. It comes from your labels once those are saved or edited, else
+  from the Analysis.
+  - The expected interval is the median of the 8 intervals before and the 8 after, so a steadily rising or falling heart
+    rate adds nothing. Breathing stays in. Swings slower than about 17 beats are partly or wholly taken out.
+  - **Typical RR deviation** in the summary panel is the median size, early or late: half of the beats are closer to the
+    expected interval than this. *From timing noise alone* is what errors in timing the sounds would give with a perfectly
+    regular heart. If the two are close, the variation is not measurable, which is common in exercise.
+  - Beats that do not fit the local rhythm (over 25% off), or that the detector doubts, are left blank, as are the first
+    and last four of each continuous stretch.
 - **Before / after the peak** is off until you turn it on in the heart-rate legend. It marks the highest heart rate, brief
   spikes aside; holding the right mouse button then also shows the time before or after it. HRV at the same BPM tends to be
   lower after a hard effort than before. A recording without a clear rise or fall has no peak.
@@ -195,6 +202,23 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
   timed against the sound of the beats around it. Intervals that do not fit the local rhythm, or sit where the
   detector doubts its beats, are left out, however much of the recording that is. Real irregular beats are left out
   too, so do not use these figures to judge arrhythmia.
+- **S1-S2 deviation** is how much longer or shorter the time from S1 to the S2 of one beat (systole) is than expected at its
+  heart rate, in a lane of its own. Expected is `399 − 1.35 × BPM` ms, the same for every recording, so recordings can be
+  compared and slow changes show, for example over an effort.
+  - The formula is the S1 and systole lengths in 3,101 expert-reviewed recordings of children (CirCor), and fits adults too:
+    on 83 labelled recordings it was within 8 ms in the median at any rate from 45 to 190 BPM. One person or microphone is
+    typically 15 ms off, and one in ten over 30 ms, so a graph wholly above or below zero is common and not by itself a finding.
+  - *Against the formula* in the summary panel is the middle deviation with its sign. *Typical beat-to-beat deviation* is
+    against the 8 timed beats before and after instead, so only quick variation counts.
+  - Beats vary by only a few ms, so S2 must be timed very precisely. A beat is left blank if its S2 is inaudible, if either
+    sound does not match those of the beats around it, or if it is over 25% off from them. That can be most beats of a fast
+    or noisy recording. The summary panel shows the share that could be timed.
+  - **Can beat-to-beat be trusted?** times the beats again on the low and on the high part of the sounds alone, and
+    compares. An agreement of 0.6 or more means real variation, under 0.3 mostly timing error. A long recording is checked
+    on a sample of 500 beats. It cannot tell when a sound changes its shape, which can look like a change in timing, and
+    it says nothing about the formula.
+- **SDNN, RMSSD, pNN50, LF and HF** are no longer shown in the app, but are still in `export --summary` and
+  `compare-hrv`, to compare with other tools and studies.
 - **SDNN, RMSSD, pNN50 and the mean interval** are computed over five minutes. A longer recording gives the average
   of its five-minute segments, a shorter one a single figure for all of it. A segment needs 20 intervals covering
   80% of it, or it is left out. Compare figures only between segments of similar length.
@@ -205,7 +229,7 @@ PhysioNet-style WFDB records work too: give the `.hea` file or its folder. The s
 - **RMSSDc** is RMSSD divided by the mean interval in seconds, over 40-beat windows, as is the SDNN curve.
   LF/HF needs two minutes of clean data.
 - **Your labels** give the HRV in the summary panel once they are saved or edited, and in
-  `export --source annotation`. The HRV curves always show the Analysis.
+  `export --source annotation`.
 
 Typical (median) error against a simultaneous ECG, in people the models never trained on. The settings above
 were chosen on other people.
@@ -274,6 +298,7 @@ pcg/
   hrv_compare.py            HRV of one part of a Recording against another at the same BPM
   query.py                  Heart rate per Recording as JSON or CSV, for agents and scripts
   reanalysis.py             Selected-range reanalysis on in-memory AudioSignal
+  interval_deviation.py     RR and S1-S2 deviation: each interval against the one expected at its heart rate
   recording_metadata.py     Per-recording person/recovery metadata sidecars
   recovery_reference.py     Seated HR recovery reference approximation
   engine/

@@ -5,6 +5,8 @@ builds a canonical cardiac-state timeline, and derives single-clock BPM and HRV 
 The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
 `EngineResult` out) with zero disk I/O, zero subprocesses, and zero UI prose.
 
+"The library" that holds cardiology info if agent self knowledge is not sufficient. C:\Users\WXP\Documents\GitHub\cardiology-research-library
+
 ## Architecture Stages
 
 1. **Conditioning (`pcg.engine.signal`)**: `AudioSignal -> ConditionedSignal` (hum notch,
@@ -64,6 +66,10 @@ The pipeline is pure in-memory NumPy/SciPy computation (`AudioSignal` in, typed
   smoothed BPM curve alone; unlike a State it says nothing about single beats.
 - **Plateau**: A stretch, marked by hand, where the heart rate has levelled out, such as after a recovery. Its HRV can be
   compared with that of another Plateau at the same BPM.
+- **RR deviation**: How much longer (+) or shorter (−) one S1-S1 interval is than expected at the heart rate around it. The
+  app shows HRV this way. Not the difference between one interval and the next.
+- **S1-S2 deviation**: How much longer (+) or shorter (−) the time from an S1 to the audible S2 of its Pair is than a formula
+  of the heart rate gives, the same formula for every Recording.
 - **Defect**: A place where an Analysis breaks one of the engine's own invariants. Found without
   ground truth, and always the engine's fault.
 - **Disagreement**: A difference between an Analysis and an Annotation. Not necessarily the engine's fault.

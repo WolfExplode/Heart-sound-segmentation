@@ -5,9 +5,8 @@ The stems follow the labels on screen: a corrected label splits the audio again.
 from __future__ import annotations
 
 import threading
-from typing import Dict
+from typing import Dict, Optional
 
-import numpy as np
 from PySide6 import QtCore, QtWidgets
 
 from pcg import stems
@@ -155,20 +154,19 @@ class StemMixer(QtWidgets.QFrame):
 
         def work() -> None:
             try:
-                out = stems.separate(samples, rate, spans, labels[1])
-                self._done.emit(token, {k: out[k] for k in SOUNDS}, "")
+                self._done.emit(token, stems.split(samples, rate, spans, labels[1]), "")
             except Exception as exc:  # noqa: BLE001
                 self._done.emit(token, None, str(exc))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_done(self, token: int, sounds: Dict[str, np.ndarray] | None, error: str) -> None:
+    def _on_done(self, token: int, split: Optional[stems.Split], error: str) -> None:
         self._running = False
         if token == self._token:
             self.status.setText(f"Could not split: {error}" if error else "")
             if not error:
                 first = not self.ws.player.has(SOURCE_STEMS)
-                self.ws.player.set_stems(sounds)
+                self.ws.player.set_stems(split)
                 if first and self.button.isChecked():
                     self.ws.use_source(SOURCE_STEMS)
         self.refresh()  # another recording or label may have come meanwhile
