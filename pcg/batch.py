@@ -168,7 +168,7 @@ def _rename_error(exc: OSError) -> str:
     return exc.strerror or str(exc)
 
 
-_EXT_PREFERENCE = {".wav": 2, ".flac": 1, ".mp3": 1, ".m4a": 1, ".ogg": 1, ".mka": 1, ".mp4": 1, ".mkv": 1, ".mov": 1}
+_EXT_PREFERENCE = {".wav": 2, ".flac": 1, ".mp3": 1, ".m4a": 1, ".ogg": 1, ".opus": 1, ".mka": 1, ".mp4": 1, ".mkv": 1, ".mov": 1}
 
 
 def _dedupe_key(path: Path) -> str:

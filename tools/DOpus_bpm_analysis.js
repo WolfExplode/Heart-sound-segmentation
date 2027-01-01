@@ -8,7 +8,7 @@
 // Set PCG_WORKSPACE to the full path of pcg-workspace.exe if it is outside PATH.
 
 // Must match pcg.audio.AUDIO_EXTENSIONS (audio/video inputs the analyzer accepts).
-var MEDIA_EXTS = [".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aiff", ".aif", ".mp4", ".mkv", ".mov"];
+var MEDIA_EXTS = [".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus", ".aiff", ".aif", ".mka", ".mp4", ".mkv", ".mov"];
 
 function quoteArg(s) {
     return '"' + String(s).replace(/"/g, '""') + '"';

@@ -26,7 +26,7 @@ from pcg.engine.config import SignalConfig
 from pcg.engine.signal import apply_bandpass_only
 from pcg.engine.types import AudioSignal
 
-AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aiff", ".aif", ".mka", ".mp4", ".mkv", ".mov")
+AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus", ".aiff", ".aif", ".mka", ".mp4", ".mkv", ".mov")
 
 WFDB_EXTENSION = ".hea"
 WFDB_HEART_SOUND_NAMES = ("pcg", "digital_stethoscope")

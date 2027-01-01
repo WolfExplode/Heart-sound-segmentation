@@ -1,10 +1,12 @@
 """The BPM curve kept inside the recording itself, so other programs can show it without the library.
 
 It is JSON in the Synopsis tag, which HandBrake keeps when it is told to keep metadata; it drops tags of our own.
-WAV has no Synopsis, so there it is an INFO entry. The audio is untouched, so the file stays the same Recording.
+WAV has no Synopsis, so there it is an INFO entry, and .opus files often have the
+description from the web in it, so there it is a tag of our own. The audio is untouched, so the file stays the same Recording.
 """
 from __future__ import annotations
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import json
@@ -27,7 +29,7 @@ from pcg.query import find_analysis
 VERSION = 1
 MARK = '{"bpm_curve":'  # how our text starts, and nobody else's
 MP4 = (".mp4", ".m4a", ".mov")
-WAV_ENTRY = b"IBPM"
+WAV_ENTRY = b"IBPM"  # also the name of the tag in .opus
 FINE_BELOW_SEC = 600.0  # shorter recordings get two values per second instead of one
 NOT_ANALYSED, ALREADY = "not analysed", "already embedded"
 HARMLESS = (NOT_ANALYSED, ALREADY)  # reasons for leaving a file alone that are no failure
@@ -112,7 +114,7 @@ def _tags(path: Path) -> Dict[str, str]:
 def _text(path: Path) -> str:
     """What is where the curve goes: the curve, someone's own synopsis, or nothing."""
     tags = _tags(path)
-    if path.suffix.lower() == ".wav":
+    if path.suffix.lower() in (".wav", ".opus"):
         return tags.get(WAV_ENTRY.decode().lower(), "")
     text = tags.get("synopsis", "")
     # Programs that download videos write the description twice. It stays in the other tag.
@@ -158,7 +160,10 @@ def _replace_with_tagged(path: Path, text: str, fingerprint: str) -> None:
     try:
         kind = path.suffix.lower()
         if kind in MP4 or kind == ".wav":
-            shutil.copyfile(path, tmp)
+            if kind in MP4 and _is_fragmented(path):
+                _copy_with_ffmpeg(path, tmp)
+            else:
+                shutil.copyfile(path, tmp)
             with open(tmp, "r+b") as f:
                 (_write_wav if kind == ".wav" else _write_mp4)(f, text)
         else:
@@ -227,19 +232,55 @@ def _swap(new: Path, old: Path) -> None:
 
 
 def _write_ffmpeg(src: Path, dst: Path, text: str) -> None:
-    more = {".ogg": ["-/metadata:s:a:0"], ".aiff": ["-write_id3v2", "1", "-/metadata"],
-            ".aif": ["-write_id3v2", "1", "-/metadata"]}.get(src.suffix.lower(), ["-/metadata"])
-    fd, name = tempfile.mkstemp(suffix=".txt")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write("synopsis=" + text)
-        done = subprocess.run(  # "-/" reads the value from a file: hours of BPM do not fit on a command line
-            ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0", "-c", "copy",
-             *more, name, str(dst)],
-            capture_output=True, creationflags=audio._subprocess_flags(),
-        )
-    finally:
-        os.unlink(name)
+    kind = src.suffix.lower()
+    ogg = kind in (".ogg", ".opus")
+    tags = [(WAV_ENTRY.decode() if kind == ".opus" else "synopsis") + "=" + text]
+    more = ["-write_id3v2", "1"] if kind in (".aiff", ".aif") else []
+    if ogg:
+        for index, block in _pictures(src):
+            more += ["-map", f"-0:{index}"]
+            tags.append("METADATA_BLOCK_PICTURE=" + block)
+    with tempfile.TemporaryDirectory() as folder:
+        for i, tag in enumerate(tags):
+            file = Path(folder, f"{i}.txt")
+            file.write_text(tag, encoding="utf-8", newline="")
+            # "-/" reads the value from a file: hours of BPM do not fit on a command line
+            more += ["-/metadata:s:a:0" if ogg else "-/metadata", str(file)]
+        _copy_with_ffmpeg(src, dst, *more)
+
+
+def _pictures(path: Path) -> List[Tuple[int, str]]:
+    """The covers in an Ogg file: their stream, and the text of their tag. FFmpeg reads that tag but cannot write it."""
+    def run(*args: str) -> bytes:
+        done = subprocess.run(args, capture_output=True, creationflags=audio._subprocess_flags())
+        if done.returncode:
+            raise EmbedError("its cover cannot be read")
+        return done.stdout
+
+    streams = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path))).get("streams", [])
+    found = []
+    for s in streams:
+        if not s.get("disposition", {}).get("attached_pic"):
+            continue
+        data = run("ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", f"0:{s['index']}",
+                   "-c", "copy", "-f", "image2pipe", "-")
+        tags = s.get("tags", {})
+        role = tags.get("comment", "")
+        kind = {"Cover (front)": 3, "Cover (back)": 4}.get(role, 0)
+        mime = ("image/" + {"mjpeg": "jpeg"}.get(s["codec_name"], s["codec_name"])).encode()
+        title = tags.get("title", "").encode()
+        block = struct.pack(">II", kind, len(mime)) + mime + struct.pack(">I", len(title)) + title
+        block += struct.pack(">5I", s.get("width", 0), s.get("height", 0), 0, 0, len(data)) + data
+        found.append((s["index"], base64.b64encode(block).decode()))
+    return found
+
+
+def _copy_with_ffmpeg(src: Path, dst: Path, *more: str) -> None:
+    """Put the same streams into a new file, without encoding them again."""
+    done = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-map", "0", "-c", "copy", *more, str(dst)],
+        capture_output=True, creationflags=audio._subprocess_flags(),
+    )
     if done.returncode:
         why = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise EmbedError(f"FFmpeg could not copy it: {why[-1] if why else done.returncode}")
@@ -294,6 +335,12 @@ def _atoms(f: BinaryIO, pos: int, end: int) -> Iterator[Atom]:
             raise EmbedError("this MP4 file is damaged")
         yield name, pos, body, pos + size
         pos += size
+
+
+def _is_fragmented(path: Path) -> bool:
+    """Whether an MP4 is in pieces with an index each, as some sites stream them. FFmpeg joins them into one."""
+    with open(path, "rb") as f:
+        return any(a[0] == b"moof" for a in _atoms(f, 0, f.seek(0, os.SEEK_END)))
 
 
 def _atom(name: bytes, body: bytes) -> bytes:

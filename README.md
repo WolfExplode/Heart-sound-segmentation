@@ -32,7 +32,7 @@ python -m pcg app rec.wav     # open one recording in the workspace
 **Run screen:** drop recordings or folders, pick the channel and number of parallel jobs, then Run.
 Double-click a row to open it. "Write BPM to files" adds a `[start,min-maxbpm]` tag to the
 filename and puts the BPM curve into the file itself, for programs such as [Tandem](https://github.com/WolfExplode/Tandem) to show. The sound, picture and dates
-stay as they are. The curve is JSON in the Synopsis tag (an INFO entry in WAV), which HandBrake keeps if told to keep metadata. A synopsis of your own is never overwritten.
+stay as they are. The curve is JSON in the Synopsis tag (an INFO entry in WAV, an IBPM tag in Opus), which HandBrake keeps if told to keep metadata. A synopsis of your own is never overwritten.
 The tag buttons beside it (🏃 💦 ⭐ 🌟 at first) add that tag to the selected filenames, or remove it if they all
 have it. **+** makes a button for any emoji or text; drag a button to move it, right-click it to delete it. Both kinds of rename take the recording's label file along.
 

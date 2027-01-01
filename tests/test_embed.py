@@ -1,6 +1,8 @@
 """pcg.embed: the BPM curve inside the recording's own metadata."""
+import base64
 import os
 import shutil
+import struct
 import subprocess
 
 import numpy as np
@@ -61,7 +63,7 @@ def test_document_marks_unknown_and_doubtful_stretches():
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("kind", [".wav", ".mp4", ".m4a", ".mov", ".mkv", ".mka", ".mp3", ".flac", ".ogg", ".aiff"])
+@pytest.mark.parametrize("kind", [".wav", ".mp4", ".m4a", ".mov", ".mkv", ".mka", ".mp3", ".flac", ".ogg", ".opus", ".aiff"])
 def test_embedding_keeps_the_recording_as_it_was(tmp_path, lib, monkeypatch, kind):
     rec = _recording(tmp_path, kind)
     os.utime(rec, ns=(10**18, 10**18))
@@ -82,6 +84,44 @@ def test_embedding_keeps_the_recording_as_it_was(tmp_path, lib, monkeypatch, kin
     assert embed.read(rec) == _doc(seconds=10)
     assert rec.stat().st_size < size or kind in (".mp3", ".flac")  # these may pad
     assert not list(tmp_path.glob(".embedding-*"))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("kind", [".mp4", ".m4a", ".mov"])
+def test_a_fragmented_mp4_is_joined(tmp_path, lib, kind):
+    rec = tmp_path / f"pieces{kind}"
+    _ffmpeg("-i", _recording(tmp_path, kind), "-map", "0", "-c", "copy",
+            "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "500000", rec)
+    os.utime(rec, ns=(10**18, 10**18))
+    assert embed._is_fragmented(rec)
+    before = audio.fingerprint(rec)
+    assert embed.embed(rec, lib) == (True, "")
+    assert embed.read(rec) == _doc() and embed._tags(rec)["title"] == "Mine"
+    assert not embed._is_fragmented(rec) and audio.fingerprint(rec) == before
+    assert rec.stat().st_mtime_ns == 10**18 and not list(tmp_path.glob(".embedding-*"))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("kind", [".ogg", ".opus"])
+def test_an_ogg_cover_is_kept(tmp_path, lib, kind):
+    plain, rec, png = _recording(tmp_path, kind), tmp_path / f"cover{kind}", tmp_path / "cover.png"
+    _ffmpeg("-f", "lavfi", "-i", "testsrc=s=64x48", "-frames:v", "1", png)
+    data = png.read_bytes()
+    block = struct.pack(">II", 3, 9) + b"image/png" + struct.pack(">6I", 0, 64, 48, 0, 0, len(data)) + data
+    _ffmpeg("-i", plain, "-c", "copy", "-metadata:s:a:0",
+            "METADATA_BLOCK_PICTURE=" + base64.b64encode(block).decode(), rec)
+    before = embed._pictures(rec)
+    assert [base64.b64decode(b) for _, b in before] == [block]
+    assert embed.embed(rec, lib) == (True, "")
+    assert embed.read(rec) == _doc() and embed._pictures(rec) == before
+
+
+@needs_ffmpeg
+def test_opus_keeps_a_synopsis_of_its_own(tmp_path, lib):
+    rec = tmp_path / "rec.opus"
+    _ffmpeg("-i", _wav(tmp_path / "source.wav"), "-metadata", "synopsis=From the web", rec)
+    assert embed.embed(rec, lib) == (True, "")
+    assert embed.read(rec) == _doc() and embed._tags(rec)["synopsis"] == "From the web"
 
 
 @needs_ffmpeg
